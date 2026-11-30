@@ -10,7 +10,7 @@ from backend.modules.admin.models import AdminAuditEntry
 from backend.modules.analytics.periods import ZONE
 from backend.modules.payments.models import StarsInvoice, StarsPayment
 from backend.modules.users import service as users
-from tests.support.moderation import ADMIN, ALICE, MODERATOR, Panel
+from tests.support.moderation import ADMIN, ALICE, MODERATOR, Panel, api_now
 from tests.support.webapp import authorization
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -21,7 +21,7 @@ def _get(panel: Panel, as_user: int = ADMIN, **params: Any) -> Any:
     return panel.client.get(
         "/api/moderation/analytics/revenue",
         params=params,
-        headers=authorization(as_user, datetime.now(UTC)),
+        headers=authorization(as_user, api_now()),
     )
 
 
@@ -72,9 +72,9 @@ async def test_only_admins_see_revenue_analytics(panel: Panel, people: dict[str,
 
 
 async def test_revenue_figures(
-    panel: Panel, people: dict[str, int], session_factory: Sessions
+    panel: Panel, people: dict[str, int], session_factory: Sessions, frozen_now: datetime
 ) -> None:
-    now = datetime.now(UTC)
+    now = frozen_now
     today = now.astimezone(ZONE).date()
     alice, bob, carol, moderator = (
         people["alice"],

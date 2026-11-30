@@ -1,4 +1,4 @@
-import { Chart, COLORS } from "./charts";
+import { Chart, COLORS, PeriodNote } from "./charts";
 import { REASONS, when } from "./labels";
 
 export interface ModerationFigures {
@@ -94,6 +94,7 @@ export function ModerationDashboard({
           a decision
         </li>
       </ul>
+      <PeriodNote weekly={weekly} />
       <Chart
         title="Reports by reason"
         data={rows}

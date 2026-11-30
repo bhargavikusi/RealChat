@@ -25,6 +25,11 @@ function label(start: string, weekly: boolean): string {
   return weekly ? `Week of ${text}` : text;
 }
 
+/** Says what the charts under it cover, apart from the totals above them. */
+export function PeriodNote({ weekly }: { weekly: boolean }) {
+  return <p className="hint">The charts below are by {weekly ? "week" : "day"} in the selected period.</p>;
+}
+
 /** A chart with a "Show data" table under it, for screen readers and exact numbers.
  * Bars are stacked when there is more than one series. */
 export function Chart({

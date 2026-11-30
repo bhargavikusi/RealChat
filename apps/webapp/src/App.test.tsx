@@ -772,7 +772,7 @@ const REVENUE = {
       coin_packs: 2,
       vip_passes: 0,
       first_vip: 0,
-      refunds: { ...NO_REFUNDS, admin: 1, telegram: 2 },
+      refunds: { admin: 1, telegram: 2, account_deleted: 4 },
       refunded_stars: 300,
     },
   ],
@@ -784,8 +784,13 @@ function analyticsHandler(role: "moderator" | "admin") {
     if (path.startsWith("/api/moderation/analytics/growth?")) {
       return { status: 200, body: path.endsWith("period=12m") ? YEARLY : GROWTH };
     }
-    if (path.startsWith("/api/moderation/analytics/moderation?")) return { status: 200, body: MODERATION };
-    if (path.startsWith("/api/moderation/analytics/revenue?")) return { status: 200, body: REVENUE };
+    const weekly = path.endsWith("period=12m");
+    if (path.startsWith("/api/moderation/analytics/moderation?")) {
+      return { status: 200, body: weekly ? { ...MODERATION, period: "12m", bucket_days: 7 } : MODERATION };
+    }
+    if (path.startsWith("/api/moderation/analytics/revenue?")) {
+      return { status: 200, body: weekly ? { ...REVENUE, period: "12m", bucket_days: 7 } : REVENUE };
+    }
     return lookupHandler(role)(path, init);
   };
 }
@@ -906,13 +911,39 @@ describe("analytics", () => {
       .getAllByRole("listitem")
       .map((item) => item.textContent);
     expect(allTime).toContain("7.5% of onboarded accounts have bought VIP (3 of 40)");
-    expect(allTime).toContain("1 refund due (⭐ 780)");
+    expect(allTime).not.toContain("1 refund due (⭐ 780)");
+    // Owed now, not a total.
+    const owed = within(screen.getByRole("list", { name: "Now" }))
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    expect(owed).toEqual(["1 refund due (⭐ 780)"]);
+    expect(screen.getByText("The charts below are by day in the selected period.")).toBeTruthy();
     expect(tableCells("Stars paid")).toEqual(["100", "780", "250", "0"]);
     expect(tableCells("Purchases")).toEqual(["1", "1", "2", "0"]);
     expect(tableCells("First-time VIP buyers")).toEqual(["1", "0"]);
     // By an admin, by Telegram, account deleted.
-    expect(tableCells("Refunds")).toEqual(["0", "0", "0", "1", "2", "0"]);
+    expect(tableCells("Refunds")).toEqual(["0", "0", "0", "1", "2", "4"]);
     expect(tableCells("Stars refunded")).toEqual(["0", "300"]);
+  });
+
+  it("shows moderation and revenue by week over 12 months", async () => {
+    serve(analyticsHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Analytics" }));
+    await screen.findByRole("list", { name: "Now" });
+    await user.selectOptions(screen.getByLabelText("Period"), "12m");
+    for (const [dashboard, chart] of [
+      ["Moderation", "Reports by reason"],
+      ["Revenue", "Stars paid"],
+    ] as const) {
+      await user.click(screen.getByRole("button", { name: dashboard }));
+      const region = await screen.findByRole("region", { name: chart });
+      const weeks = within(within(region).getByRole("table")).getAllByRole("rowheader").map((cell) => cell.textContent);
+      expect(weeks.every((week) => week?.startsWith("Week of "))).toBe(true);
+      expect(within(region).getAllByRole("columnheader")[0]?.textContent).toBe("Week");
+      expect(screen.getByText("The charts below are by week in the selected period.")).toBeTruthy();
+    }
   });
 
   it("offers to try again when a dashboard can't be loaded", async () => {

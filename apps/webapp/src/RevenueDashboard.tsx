@@ -1,4 +1,4 @@
-import { Chart, COLORS } from "./charts";
+import { Chart, COLORS, PeriodNote } from "./charts";
 
 export interface RevenueBucket {
   start: string;
@@ -58,6 +58,8 @@ export function RevenueDashboard({ data }: { data: Revenue }) {
         <li>
           <strong>{totals.repeat_vip_buyers}</strong> bought VIP more than once
         </li>
+      </ul>
+      <ul className="figures" aria-label="Now">
         <li>
           <strong>{totals.refunds_due}</strong> {totals.refunds_due === 1 ? "refund" : "refunds"} due (⭐{" "}
           {totals.refunds_due_stars})
@@ -68,6 +70,7 @@ export function RevenueDashboard({ data }: { data: Revenue }) {
         Purchases count on the day they were made, leaving out any refunded or due for a refund; refunds count on the
         day they were made.
       </p>
+      <PeriodNote weekly={weekly} />
       <Chart
         title="Stars paid"
         data={rows}

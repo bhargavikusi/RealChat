@@ -23,7 +23,7 @@ from backend.database.engine import create_engine, create_session_factory
 from tests.support.chat import Chat
 
 # The moderation API with a recording bot, and people to review (D-071).
-from tests.support.moderation import panel, people  # noqa: F401
+from tests.support.moderation import frozen_now, panel, people  # noqa: F401
 from tests.support.telegram import FAKE_TOKEN
 
 

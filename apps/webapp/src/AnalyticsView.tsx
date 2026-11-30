@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { PERIODS, SECTIONS, type AnalyticsChoice, type Period, type Section } from "./analytics";
 import { ApiError, getJson, type Failure } from "./api";
-import { Chart, COLORS } from "./charts";
+import { Chart, COLORS, PeriodNote } from "./charts";
 import { ModerationDashboard, type ModerationFigures } from "./ModerationDashboard";
 import { RevenueDashboard, type Revenue } from "./RevenueDashboard";
 
@@ -63,6 +63,7 @@ function GrowthDashboard({ data }: { data: Growth }) {
           </li>
         ))}
       </ul>
+      <PeriodNote weekly={weekly} />
       <Chart
         title="Sign-ups and finished onboardings"
         data={data.buckets}

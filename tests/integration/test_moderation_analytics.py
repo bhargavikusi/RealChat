@@ -10,7 +10,15 @@ from backend.modules.admin.models import AdminAuditEntry
 from backend.modules.analytics.periods import ZONE
 from backend.modules.moderation.models import ModerationAction
 from backend.modules.users import service as users
-from tests.support.moderation import ADMIN, ALICE, MODERATOR, Panel, make_person, make_report
+from tests.support.moderation import (
+    ADMIN,
+    ALICE,
+    MODERATOR,
+    Panel,
+    api_now,
+    make_person,
+    make_report,
+)
 from tests.support.webapp import authorization
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -22,7 +30,7 @@ def _get(panel: Panel, as_user: int = ADMIN, **params: Any) -> Any:
     return panel.client.get(
         "/api/moderation/analytics/moderation",
         params=params,
-        headers=authorization(as_user, datetime.now(UTC)),
+        headers=authorization(as_user, api_now()),
     )
 
 
@@ -50,9 +58,9 @@ async def test_only_admins_see_moderation_analytics(panel: Panel, people: dict[s
 
 
 async def test_moderation_figures(
-    panel: Panel, people: dict[str, int], session_factory: Sessions
+    panel: Panel, people: dict[str, int], session_factory: Sessions, frozen_now: datetime
 ) -> None:
-    now = datetime.now(UTC)
+    now = frozen_now
     today = now.astimezone(ZONE).date()
     alice, bob, carol = people["alice"], people["bob"], people["carol"]
     moderator, admin = people["moderator"], people["admin"]
@@ -111,6 +119,7 @@ async def test_moderation_figures(
         await users.delete_account(session, carol, now)
         await session.commit()
 
+    assert api_now() == now  # the API counts from the same moment
     response = _get(panel, period="7d")
 
     assert response.status_code == 200, response.text
