@@ -21,7 +21,7 @@ from backend.modules.users import service as users
 from backend.modules.users.models import Profile, User, UserActivityDay
 from backend.modules.users.terms import TERMS_VERSION
 from tests.support.db import wait_until_blocked
-from tests.support.moderation import ADMIN, ALICE, BOB, MODERATOR, Panel
+from tests.support.moderation import ADMIN, ALICE, BOB, MODERATOR, Panel, api_now
 from tests.support.webapp import authorization
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -34,7 +34,7 @@ def _get(panel: Panel, as_user: int = ADMIN, **params: Any) -> Any:
     return panel.client.get(
         "/api/moderation/analytics/growth",
         params=params,
-        headers=authorization(as_user, datetime.now(UTC)),
+        headers=authorization(as_user, api_now()),
     )
 
 
@@ -197,9 +197,9 @@ async def test_growth_figures(
     panel: Panel,
     people: dict[str, int],
     session_factory: Sessions,
-    monkeypatch: pytest.MonkeyPatch,
+    frozen_now: datetime,
 ) -> None:
-    now = datetime.now(UTC)
+    now = frozen_now
     today = now.astimezone(growth.ZONE).date()
     alice, bob, carol = people["alice"], people["bob"], people["carol"]
     async with session_factory() as session:

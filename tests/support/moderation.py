@@ -2,7 +2,7 @@
 to review, for the moderation API tests (D-071)."""
 
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +79,30 @@ async def make_person(
         )
         await session.commit()
         return user.id
+
+
+@pytest.fixture
+def frozen_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    """One moment for a test's data and the moderation API's clock. Analytics count by
+    India day, so a test that crossed India midnight between writing its data and
+    asking for the figures would otherwise compare different days."""
+    frozen = datetime.now(UTC)
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> "Frozen":
+            moment = frozen.astimezone(tz) if tz else frozen.replace(tzinfo=None)
+            return cls.fromtimestamp(moment.timestamp(), moment.tzinfo)
+
+    monkeypatch.setattr(moderation, "datetime", Frozen)
+    return frozen
+
+
+def api_now() -> datetime:
+    """Now by the moderation API's clock: the frozen moment while `frozen_now` is used,
+    so requests are signed at the time the API thinks it is."""
+    clock: type[datetime] = vars(moderation)["datetime"]
+    return clock.now(UTC)
 
 
 @pytest.fixture
