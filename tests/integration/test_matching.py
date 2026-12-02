@@ -14,6 +14,7 @@ from backend.modules.admin import service as admin
 from backend.modules.admin.settings import RuntimeSettings, SettingKey
 from backend.modules.chat import service as chat
 from backend.modules.chat.models import Conversation, ConversationParticipant
+from backend.modules.matching import history
 from backend.modules.matching import matcher as matcher_module
 from backend.modules.matching.history import SearchRetention
 from backend.modules.matching.matcher import Matcher
@@ -789,6 +790,49 @@ async def test_a_claim_that_ran_out_during_a_refused_match_is_recorded_as_ended(
     monkeypatch.setattr(chat, "start_conversation", claim_expired_then_refused)
     await matcher.tick(NOW)
     assert await _finished(session_factory) == [("ended", False, NOW - timedelta(seconds=9), NOW)]
+
+
+async def test_a_failed_record_never_undoes_a_match(
+    matcher: Matcher,
+    queue: SearchQueue,
+    notifier: RecordingNotifier,
+    people: list[int],
+    session_factory: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=30))
+
+    def refused_row(
+        session: AsyncSession, paid: bool, started_at: float, ended_at: datetime, outcome: str
+    ) -> None:
+        # A row the database refuses (an unknown outcome), inside the match.
+        session.add(
+            FinishedSearch(paid=paid, started_at=ended_at, ended_at=ended_at, outcome="unknown")
+        )
+
+    monkeypatch.setattr(history, "record", refused_row)
+    await matcher.tick(NOW)
+    assert notifier.matches == [(a, b)]
+    assert await _open_pairs(session_factory) == {frozenset((a, b))}
+    assert await _finished(session_factory) == []
+
+
+async def test_a_search_whose_details_are_lost_is_not_recorded(
+    matcher: Matcher,
+    queue: SearchQueue,
+    notifier: RecordingNotifier,
+    people: list[int],
+    session_factory: Sessions,
+    redis: Redis,
+) -> None:
+    a = people[0]
+    await queue.start(a, (NOW - timedelta(seconds=121)).timestamp(), "abcd-female")
+    await redis.delete(f"match:search:{a}")  # its key expired; the queue entry remains
+    await matcher.tick(NOW)
+    assert notifier.expired == [a]
+    # Whether it was paid isn't known, so it isn't counted as a free search.
+    assert await _finished(session_factory) == []
 
 
 async def test_a_cancel_returns_when_the_search_started(queue: SearchQueue) -> None:

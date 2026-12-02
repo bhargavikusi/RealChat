@@ -38,6 +38,19 @@ def record(
     session.add(FinishedSearch(paid=paid, started_at=started, ended_at=ended_at, outcome=outcome))
 
 
+async def record_with(
+    session: AsyncSession, paid: bool, started_at: float, ended_at: datetime, outcome: str
+) -> None:
+    """Record a search that ended inside the caller's transaction, in a savepoint: the
+    row commits with the caller's work, so it is written once, and a failure undoes only
+    the row. Used for a match, which must never fail because of its record."""
+    try:
+        async with session.begin_nested():
+            record(session, paid, started_at, ended_at, outcome)
+    except Exception as exc:
+        logger.warning("could not record a finished search", extra=exception_summary(exc))
+
+
 async def record_in(
     session: AsyncSession, paid: bool, started_at: float, ended_at: datetime, outcome: str
 ) -> None:

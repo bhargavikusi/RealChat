@@ -79,7 +79,7 @@ function FirstDaysTable({ title, found, days }: { title: string; found: FirstDay
     <section className="chart" aria-label={title}>
       <h4>{title}</h4>
       {found.users === 0 ? (
-        <p className="hint">No sign-up in this period has had {days} days yet.</p>
+        <p className="hint">No measured sign-up in this period has had {days} days yet.</p>
       ) : (
         <>
           <p className="hint">

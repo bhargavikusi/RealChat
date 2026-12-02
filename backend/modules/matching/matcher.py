@@ -237,9 +237,10 @@ class Matcher:
             if not await self._queue.remove(user_id, started):
                 continue
             search = choices.get(user_id)
-            paid = search is not None and search.wants is not None
-            await history.record_now(self._sessions, paid, started, now, "ended")
-            if search is not None:
+            if search is not None:  # unknown details go unrecorded, as for time-outs
+                await history.record_now(
+                    self._sessions, search.wants is not None, started, now, "ended"
+                )
                 await self._release_hold(user_id, search, now)
 
         def can_pair(first: int, second: int) -> bool:
@@ -264,8 +265,11 @@ class Matcher:
                 continue
             expired += 1
             search = choices.get(user_id)
-            paid = search is not None and search.wants is not None
-            await history.record_now(self._sessions, paid, started, now, "timed_out")
+            if search is not None:
+                # Without its details (Redis lost them) it isn't known whether it was
+                # paid, so it goes unrecorded rather than counted wrongly.
+                paid = search.wants is not None
+                await history.record_now(self._sessions, paid, started, now, "timed_out")
             refunded = search is not None and await self._release_hold(user_id, search, now)
             try:
                 await self._notifier.search_expired(user_id, refunded)
@@ -380,9 +384,10 @@ class Matcher:
                     await session.rollback()
                     return None, eligible - {user.user_id}, {}
                 charged[user.user_id] = await coins.hold_amount(session, hold_id)
-            # Recorded with the match itself, so a match is counted exactly once.
+            # Recorded with the match itself, so a match is counted exactly once; a
+            # failed record is undone on its own and never stops the match.
             for user in claimed:
-                history.record(
+                await history.record_with(
                     session, history.is_paid(user.search_id), user.started_at, now, "matched"
                 )
             await session.commit()

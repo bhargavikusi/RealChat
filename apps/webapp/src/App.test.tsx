@@ -1086,7 +1086,7 @@ describe("analytics", () => {
     ]);
     const first7 = screen.getByRole("table", { name: "Days active in the first 7 days, by days active" });
     expect(within(first7).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["1", "2", "1", "1"]);
-    expect(screen.getByText("No sign-up in this period has had 30 days yet.")).toBeTruthy();
+    expect(screen.getByText("No measured sign-up in this period has had 30 days yet.")).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "Daily habit" })).getByRole("listitem").textContent).toBe(
       "4.5 active on an average day, of 18 active in the last 10 days (25.0%)",
     );
