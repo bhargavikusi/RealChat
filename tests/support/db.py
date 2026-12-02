@@ -1,8 +1,8 @@
-"""Database helpers for concurrency tests."""
+"""Database helpers for tests: concurrency, and the finished-search records."""
 
 import asyncio
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 
@@ -30,3 +30,14 @@ async def wait_until_blocked(
             if loop.time() > deadline:
                 raise AssertionError("no transaction reached the lock in time")
             await asyncio.sleep(0.01)
+
+
+async def finished_searches(sessions: async_sessionmaker[AsyncSession]) -> list[tuple[str, bool]]:
+    """(outcome, paid) of each finished search recorded (D-072), oldest first."""
+    from backend.modules.matching.models import FinishedSearch
+
+    async with sessions() as session:
+        rows = await session.execute(
+            select(FinishedSearch.outcome, FinishedSearch.paid).order_by(FinishedSearch.id)
+        )
+        return [(outcome, paid) for outcome, paid in rows.all()]

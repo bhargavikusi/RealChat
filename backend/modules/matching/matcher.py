@@ -31,6 +31,7 @@ from backend.core.logging import exception_summary
 from backend.modules.admin.settings import RuntimeSettings, SettingKey
 from backend.modules.chat import service as chat
 from backend.modules.coins import service as coins
+from backend.modules.matching import history
 from backend.modules.matching.queue import (
     Claimed,
     Search,
@@ -232,8 +233,13 @@ class Matcher:
 
         dropped = [(user_id, started) for user_id, started in searches if user_id not in eligible]
         for user_id, started in dropped:
-            if await self._queue.remove(user_id, started) and user_id in choices:
-                await self._release_hold(user_id, choices[user_id], now)
+            if not await self._queue.remove(user_id, started):
+                continue
+            search = choices.get(user_id)
+            paid = search is not None and search.wants is not None
+            await history.record_now(self._sessions, paid, started, now, "ended")
+            if search is not None:
+                await self._release_hold(user_id, search, now)
 
         def can_pair(first: int, second: int) -> bool:
             # Each must fit the other's choice: a free search fits anyone (D-050).
@@ -250,13 +256,15 @@ class Matcher:
     async def _expire(self, started_before: float, now: datetime) -> int:
         expired = 0
         candidates = await self._queue.started_before(started_before, BATCH_SIZE)
-        choices = await self._queue.searches(candidates)
-        for user_id in candidates:
+        choices = await self._queue.searches([user_id for user_id, _ in candidates])
+        for user_id, started in candidates:
             # The script re-checks the start time, so a search restarted meanwhile stays.
             if not await self._queue.expire(user_id, started_before):
                 continue
             expired += 1
             search = choices.get(user_id)
+            paid = search is not None and search.wants is not None
+            await history.record_now(self._sessions, paid, started, now, "timed_out")
             refunded = search is not None and await self._release_hold(user_id, search, now)
             try:
                 await self._notifier.search_expired(user_id, refunded)
@@ -291,10 +299,16 @@ class Matcher:
         if conversation_id is None:
             # Not matched: whoever can still be matched goes back in their old place.
             for user in claimed:
+                paid = history.is_paid(user.search_id)
                 if user.user_id in eligible:
-                    await self._queue.requeue(user)
+                    if not await self._queue.requeue(user):
+                        # Cancelled while the match was being made: it ends here.
+                        await history.record_now(
+                            self._sessions, paid, user.started_at, now, "cancelled"
+                        )
                 else:
                     await self._release(user)
+                    await history.record_now(self._sessions, paid, user.started_at, now, "ended")
                     await self._release_hold(user.user_id, parse_search(user.search_id), now)
             return False
         # The match is committed: releasing the searches must not stop the announcement.
@@ -362,5 +376,10 @@ class Matcher:
                     await session.rollback()
                     return None, eligible - {user.user_id}, {}
                 charged[user.user_id] = await coins.hold_amount(session, hold_id)
+            # Recorded with the match itself, so a match is counted exactly once.
+            for user in claimed:
+                history.record(
+                    session, history.is_paid(user.search_id), user.started_at, now, "matched"
+                )
             await session.commit()
             return conversation_id, eligible, charged

@@ -25,7 +25,7 @@ from backend.modules.coins.models import CoinHold, CoinTransaction
 from backend.modules.matching.queue import Search
 from backend.modules.users.models import Profile, User
 from tests.support.chat import TERMS, USER_ID, Chat
-from tests.support.db import wait_until_blocked
+from tests.support.db import finished_searches, wait_until_blocked
 from tests.support.world import World, onboarded_world, text_of
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -192,6 +192,7 @@ async def test_cancelling_returns_the_coins(world: World, session_factory: Sessi
     await choose(world.alice, MEN)
     assert await world.alice.press(ch.CANCEL_BUTTON) == f"{ch.SEARCH_CANCELLED} {ch.COINS_RETURNED}"
     assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert await finished_searches(session_factory) == [("cancelled", True)]
 
 
 async def test_a_search_that_finds_no_one_returns_the_coins(

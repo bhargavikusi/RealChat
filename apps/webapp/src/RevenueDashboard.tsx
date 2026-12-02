@@ -1,4 +1,4 @@
-import { Chart, COLORS, PeriodNote } from "./charts";
+import { Chart, COLORS, percent, PeriodNote } from "./charts";
 
 export interface RevenueBucket {
   start: string;
@@ -23,11 +23,6 @@ export interface Revenue {
     repeat_vip_buyers: number;
     onboarded: number;
   };
-}
-
-function percent(part: number, whole: number): string {
-  if (whole === 0) return "—";
-  return `${((part / whole) * 100).toFixed(1)}%`;
 }
 
 /** Stars paid, refunds, and VIP conversion. Admins only (D-072). */

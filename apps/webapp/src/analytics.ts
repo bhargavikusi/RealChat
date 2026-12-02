@@ -11,12 +11,14 @@ export const PERIODS: Record<Period, string> = {
   "12m": "Last 12 months (by week)",
 };
 
-export type Section = "growth" | "moderation" | "revenue";
+export type Section = "growth" | "moderation" | "revenue" | "economy" | "engagement";
 
 export const SECTIONS: Record<Section, string> = {
   growth: "Growth",
   moderation: "Moderation",
   revenue: "Revenue",
+  economy: "Economy & matching",
+  engagement: "Users & engagement",
 };
 
 export interface AnalyticsChoice {

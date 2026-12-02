@@ -26,6 +26,7 @@ from backend.modules.admin.settings import SPECS, SettingKey
 from backend.modules.chat import service as chat_service
 from backend.modules.users import service as users_service
 from tests.support.chat import TERMS, USER_ID, Chat
+from tests.support.db import finished_searches
 from tests.support.telegram import message_update
 from tests.support.world import (
     BOB_ID,
@@ -118,6 +119,8 @@ async def test_cancelling_a_search(world: World) -> None:
     assert await world.alice.press(ch.CANCEL_BUTTON) == ch.SEARCH_CANCELLED
     await world.alice.press_data(cancel)
     assert world.alice.session.callback_answers()[-1] == ch.SEARCH_ENDED
+    # Recorded once, without the second press (D-072).
+    assert await finished_searches(world.sessions) == [("cancelled", False)]
 
     await search(world.bob)
     await world.tick()

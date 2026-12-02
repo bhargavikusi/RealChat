@@ -69,12 +69,15 @@ end
 return {1, ARGV[1]}
 """
 
+# Returns the cancelled search's start time (its queue score), or 0 if not cancelled.
+# The score is always there for a live search; Redis's own time stands in otherwise.
 _CANCEL = """
 local current = redis.call('GET', KEYS[1])
 if current == ARGV[1] then
+    local score = redis.call('ZSCORE', KEYS[2], ARGV[2]) or redis.call('TIME')[1]
     redis.call('DEL', KEYS[1])
     redis.call('ZREM', KEYS[2], ARGV[2])
-    return 1
+    return tostring(score)
 end
 if current == 'claimed:' .. ARGV[1] then
     redis.call('SET', KEYS[1], 'cancelled', 'KEEPTTL')
@@ -241,16 +244,17 @@ class SearchQueue:
         value = await self._redis.get(_search_key(user_id))
         return None if value is None else str(value)
 
-    async def cancel(self, user_id: int, search_id: str) -> bool:
-        """Cancel the search with this id. False if it already ended or is being matched.
+    async def cancel(self, user_id: int, search_id: str) -> float | None:
+        """Cancel the search with this id; returns when it started (a Unix time), or None
+        if it already ended or is being matched.
 
         A search the matcher holds is marked cancelled, so it is not put back if that
         match fails.
         """
-        cancelled = await self._eval(
-            _CANCEL, 2, _search_key(user_id), QUEUE_KEY, search_id, user_id
+        started = float(
+            await self._eval(_CANCEL, 2, _search_key(user_id), QUEUE_KEY, search_id, user_id)
         )
-        return bool(cancelled)
+        return started or None
 
     async def waiting(self, limit: int, started_after: float) -> list[tuple[int, float]]:
         """(user id, start time) of the longest-waiting searches newer than `started_after`."""
@@ -281,13 +285,16 @@ class SearchQueue:
             if score is not None and float(score) > started_after
         ]
 
-    async def started_before(self, cutoff: float, limit: int) -> list[int]:
-        """Users whose search started at or before `cutoff`, oldest first."""
-        members = cast(
-            list[str],
-            await self._redis.zrangebyscore(QUEUE_KEY, "-inf", cutoff, start=0, num=limit),
+    async def started_before(self, cutoff: float, limit: int) -> list[tuple[int, float]]:
+        """(user id, start time) of searches that started at or before `cutoff`, oldest
+        first."""
+        rows = cast(
+            list[tuple[str, float]],
+            await self._redis.zrangebyscore(
+                QUEUE_KEY, "-inf", cutoff, start=0, num=limit, withscores=True
+            ),
         )
-        return [int(member) for member in members]
+        return [(int(member), float(score)) for member, score in rows]
 
     async def claim_pair(self, first: int, second: int) -> tuple[Claimed, Claimed] | None:
         """Take both users out of the queue, or neither if either has left it."""

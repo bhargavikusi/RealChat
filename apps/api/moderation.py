@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.core.logging import exception_summary
 from backend.modules.admin import directory
 from backend.modules.admin.models import REASON_MAX_LENGTH
-from backend.modules.analytics import growth, moderation, revenue
+from backend.modules.analytics import economy, engagement, growth, moderation, revenue
 from backend.modules.moderation import actions, lookup, review
 from backend.modules.moderation.actions import MODERATION_ROLES
 from backend.modules.moderation.models import Report
@@ -507,6 +507,27 @@ def create_router(token: str) -> APIRouter:
         """Stars paid, refunds, and VIP conversion for a period: admins only; audited."""
         admin(member)
         found = await revenue.revenue(session, member.user_id, period, datetime.now(UTC))
+        await session.commit()
+        return found
+
+    @router.get("/analytics/economy")
+    async def economy_analytics(
+        period: growth.Period, member: Staff, session: Database
+    ) -> economy.Economy:
+        """Coins earned and spent, chats, and searches for a period: admins only; audited."""
+        admin(member)
+        found = await economy.economy(session, member.user_id, period, datetime.now(UTC))
+        await session.commit()
+        return found
+
+    @router.get("/analytics/engagement")
+    async def engagement_analytics(
+        period: growth.Period, member: Staff, session: Database
+    ) -> engagement.Engagement:
+        """The funnel, how often and how long people use RealChat, and invites for a
+        period: admins only; audited."""
+        admin(member)
+        found = await engagement.engagement(session, member.user_id, period, datetime.now(UTC))
         await session.commit()
         return found
 

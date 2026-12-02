@@ -10,6 +10,23 @@ export const COLORS = {
   sixth: "#707579",
 };
 
+/** A length of time, roughly: "45 s", "12 min", "3 h 20 min", "2 d 4 h". */
+export function duration(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`;
+}
+
+/** `part` as a share of `whole`, or a dash when there is nothing to divide by. */
+export function percent(part: number, whole: number): string {
+  if (whole === 0) return "—";
+  return `${((part / whole) * 100).toFixed(1)}%`;
+}
+
 /** One bucket of a chart: its first India day, and its numbers by key. */
 export type Row = { start: string; [key: string]: number | string };
 

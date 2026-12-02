@@ -40,7 +40,9 @@ class Window:
         first = today - timedelta(days=days - 1)
         return cls(today, first, size, [first + timedelta(days=n) for n in range(0, days, size)])
 
-    def contains(self, day: ColumnElement[date]) -> ColumnElement[bool]:
+    def contains(
+        self, day: ColumnElement[date] | InstrumentedAttribute[date]
+    ) -> ColumnElement[bool]:
         """Whether an India day is in the window, from its first day to today. Every
         period figure uses it: without the lower bound, PostgreSQL's integer division
         (which rounds toward zero) would put days just before the window into the

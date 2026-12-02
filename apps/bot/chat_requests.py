@@ -45,6 +45,7 @@ from backend.modules.chat import service as chat
 from backend.modules.chat_requests import service as requests
 from backend.modules.chat_requests.service import ConnectOutcome, Parties, Refusal
 from backend.modules.coins import service as coins
+from backend.modules.matching import history
 from backend.modules.matching.queue import SearchQueue, parse_search
 from backend.modules.users import service as users
 from backend.modules.users.terms import TERMS_VERSION
@@ -455,9 +456,13 @@ async def _end_search(session: AsyncSession, search_queue: SearchQueue, user_id:
     whether coins were returned. A search the matcher holds right now is left to it: it
     finds the user in a chat, ends the search, and returns the coins itself."""
     current = await search_queue.current_search(user_id)
-    if current is None or not await search_queue.cancel(user_id, current):
+    started = None if current is None else await search_queue.cancel(user_id, current)
+    if current is None or started is None:
         return False
     search = parse_search(current)
+    # Connected by a chat request rather than a match (D-072).
+    history.record(session, search.wants is not None, started, _now(), "ended")
+    await session.commit()
     return search.wants is not None and await release_search_hold(session, user_id, search.token)
 
 
