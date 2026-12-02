@@ -301,10 +301,11 @@ async def on_cancel_search(
         return
     await query.answer()
     search = parse_search(callback_data.search)
-    history.record(session, search.wants is not None, started, datetime.now(UTC), "cancelled")
-    await session.commit()
     refunded = search.wants is not None and await release_search_hold(
         session, user.id, search.token
+    )
+    await history.record_in(
+        session, search.wants is not None, started, datetime.now(UTC), "cancelled"
     )
     text = f"{SEARCH_CANCELLED} {COINS_RETURNED}" if refunded else SEARCH_CANCELLED
     await bot.send_message(query.from_user.id, text, reply_markup=main_keyboard())

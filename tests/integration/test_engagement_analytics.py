@@ -164,6 +164,8 @@ async def test_engagement_figures(
     # noon, still open.
     await _chat(session_factory, _noon(t - timedelta(days=5)), timedelta(minutes=20), bob, carol)
     open_since = _noon(t - DAY)
+    # And Alice and Carol for 5 minutes 25 days ago, before days of use were recorded.
+    await _chat(session_factory, _noon(t - timedelta(days=25)), timedelta(minutes=5), alice, carol)
     await _chat(session_factory, open_since, None, alice, bob)
 
     # Purchases: Bob kept his; Carol's was refunded.
@@ -223,10 +225,15 @@ async def test_engagement_figures(
 
     still_open = (now - open_since).total_seconds()
     chat_time = data["chat_time"]
-    assert (chat_time["user_days"], chat_time["active_user_days"]) == (4, 10)
-    assert abs(chat_time["average_seconds"] - (2 * 1200 + 2 * still_open) / 4) < 0.001
-    assert abs(chat_time["median_seconds"] - (1200 + still_open) / 2) < 0.001
-    assert chat_time["groups"] == {"under 10": 0, "10-30": 2, "30-60": 0, "60-120": 0, "120+": 2}
+    # The chat 25 days ago counts in time, but not against the days of use recorded.
+    assert (
+        chat_time["user_days"],
+        chat_time["recorded_user_days"],
+        chat_time["active_user_days"],
+    ) == (6, 4, 10)
+    assert abs(chat_time["average_seconds"] - (2 * 300 + 2 * 1200 + 2 * still_open) / 6) < 0.001
+    assert chat_time["median_seconds"] == 1200
+    assert chat_time["groups"] == {"under 10": 2, "10-30": 2, "30-60": 0, "60-120": 0, "120+": 2}
     by_day = {bucket["start"]: bucket for bucket in data["buckets"]}
     assert by_day[(t - timedelta(days=5)).isoformat()] == {
         "start": (t - timedelta(days=5)).isoformat(),

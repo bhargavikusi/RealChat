@@ -33,6 +33,7 @@ from backend.modules.chat import service as chat
 from backend.modules.coins import service as coins
 from backend.modules.matching import history
 from backend.modules.matching.queue import (
+    CANCELLED,
     Claimed,
     Search,
     SearchQueue,
@@ -302,9 +303,12 @@ class Matcher:
                 paid = history.is_paid(user.search_id)
                 if user.user_id in eligible:
                     if not await self._queue.requeue(user):
-                        # Cancelled while the match was being made: it ends here.
+                        # Cancelled while the match was being made, or its claim ran
+                        # out: either way it ends here.
+                        cancelled = await self._queue.current(user.user_id) == CANCELLED
+                        outcome = "cancelled" if cancelled else "ended"
                         await history.record_now(
-                            self._sessions, paid, user.started_at, now, "cancelled"
+                            self._sessions, paid, user.started_at, now, outcome
                         )
                 else:
                     await self._release(user)

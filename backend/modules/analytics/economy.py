@@ -94,7 +94,7 @@ async def _coins(session: AsyncSession, window: Window) -> dict[date, dict[str, 
     day = india_day(CoinTransaction.created_at)
     rows = await session.execute(
         select(window.bucket(day), CoinTransaction.kind, func.sum(func.abs(CoinTransaction.amount)))
-        .where(window.contains(day))
+        .where(window.covers(CoinTransaction.created_at))
         .group_by(literal_column("1"), CoinTransaction.kind)
     )
     found: dict[date, dict[str, int]] = {}
@@ -107,7 +107,7 @@ async def _chats(session: AsyncSession, window: Window) -> dict[date, int]:
     day = india_day(Conversation.started_at)
     rows = await session.execute(
         select(window.bucket(day), func.count())
-        .where(window.contains(day))
+        .where(window.covers(Conversation.started_at))
         .group_by(literal_column("1"))
     )
     return {row[0]: int(row[1]) for row in rows.all()}
@@ -117,7 +117,7 @@ async def _searches(session: AsyncSession, window: Window) -> dict[date, dict[st
     day = india_day(FinishedSearch.ended_at)
     rows = await session.execute(
         select(window.bucket(day), FinishedSearch.outcome, func.count())
-        .where(window.contains(day))
+        .where(window.covers(FinishedSearch.ended_at))
         .group_by(literal_column("1"), FinishedSearch.outcome)
     )
     found: dict[date, dict[str, int]] = {}
@@ -150,15 +150,13 @@ async def _chat_lengths(session: AsyncSession, window: Window) -> Durations:
         session,
         _seconds(Conversation.ended_at, Conversation.started_at),
         Conversation.ended_at.is_not(None),
-        window.contains(india_day(Conversation.ended_at)),
+        window.covers(Conversation.ended_at),
     )
 
 
 async def _paid_searches(session: AsyncSession, window: Window) -> int:
     found = await session.scalar(
-        select(func.count()).where(
-            FinishedSearch.paid, window.contains(india_day(FinishedSearch.ended_at))
-        )
+        select(func.count()).where(FinishedSearch.paid, window.covers(FinishedSearch.ended_at))
     )
     return int(found or 0)
 
@@ -168,5 +166,5 @@ async def _waits(session: AsyncSession, window: Window) -> Durations:
         session,
         _seconds(FinishedSearch.ended_at, FinishedSearch.started_at),
         FinishedSearch.outcome == "matched",
-        window.contains(india_day(FinishedSearch.ended_at)),
+        window.covers(FinishedSearch.ended_at),
     )

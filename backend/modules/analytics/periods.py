@@ -1,7 +1,7 @@
 """The periods and India-day buckets shared by the admin dashboards (D-072)."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -44,10 +44,24 @@ class Window:
         self, day: ColumnElement[date] | InstrumentedAttribute[date]
     ) -> ColumnElement[bool]:
         """Whether an India day is in the window, from its first day to today. Every
-        period figure uses it: without the lower bound, PostgreSQL's integer division
-        (which rounds toward zero) would put days just before the window into the
-        first week; the upper bound keeps anything dated after today out."""
+        period figure is limited to the window by this, or by `covers` for a timestamp:
+        without the lower bound, PostgreSQL's integer division (which rounds toward
+        zero) would put days just before the window into the first week; the upper
+        bound keeps anything dated after today out."""
         return and_(day >= self.first, day <= self.today)
+
+    def covers(
+        self,
+        moment: InstrumentedAttribute[datetime]
+        | InstrumentedAttribute[datetime | None]
+        | ColumnElement[Any],
+    ) -> ColumnElement[bool]:
+        """Whether a timestamp falls in the window: the same as `contains` on its India
+        day, written as a plain timestamp range so an index on the column can serve it.
+        India has no daylight saving, so its days are always 24 hours."""
+        start = datetime.combine(self.first, time(), ZONE)
+        end = datetime.combine(self.today + timedelta(days=1), time(), ZONE)
+        return and_(moment >= start, moment < end)
 
     def bucket(self, day: ColumnElement[date]) -> ColumnElement[date]:
         """The start of the bucket an India day falls in. In PostgreSQL, a date minus a

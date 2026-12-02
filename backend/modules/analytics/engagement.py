@@ -18,7 +18,7 @@ returned.
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import Subquery, and_, exists, func, literal_column, select
+from sqlalchemy import Subquery, and_, exists, func, literal, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -92,6 +92,9 @@ class ChatTime:
     """Each user's time in chats on a day they chatted, over the period."""
 
     user_days: int  # days someone chatted, one per person per day
+    # Of those, the days since activity began to be recorded: the share of active days
+    # with a chat compares these with `active_user_days`, which can't go back further.
+    recorded_user_days: int
     active_user_days: int  # days someone used RealChat at all
     average_seconds: float | None
     median_seconds: float | None
@@ -141,7 +144,7 @@ async def engagement(
         funnel=await _funnel(session, window),
         frequency=await _frequency(session, window, since),
         habit=await _habit(session, window.today, since),
-        chat_time=await _chat_time(session, window, per_day),
+        chat_time=await _chat_time(session, window, per_day, since),
         invites=await _invites(session, window),
     )
     session.add(audit(actor_user_id, "analytics_viewed", None, f"engagement {period.value}"))
@@ -153,7 +156,7 @@ def _cohort(window: Window) -> Subquery:
     day = india_day(User.created_at)
     return (
         select(User.id.label("user_id"), day.label("day"))
-        .where(window.contains(day), User.status != "deleted")
+        .where(window.covers(User.created_at), User.status != "deleted")
         .subquery()
     )
 
@@ -278,7 +281,7 @@ def _chat_user_days(window: Window, now: datetime) -> Subquery:
             func.sum(seconds).label("seconds"),
         )
         .join(Conversation, Conversation.id == ConversationParticipant.conversation_id)
-        .where(window.contains(day))
+        .where(window.covers(Conversation.started_at))
         .group_by(ConversationParticipant.user_id, day)
         .subquery()
     )
@@ -294,16 +297,20 @@ async def _buckets(session: AsyncSession, window: Window, per_day: Subquery) -> 
     return [Bucket(start, *found.get(start, (0, 0))) for start in window.starts]
 
 
-async def _chat_time(session: AsyncSession, window: Window, per_day: Subquery) -> ChatTime:
+async def _chat_time(
+    session: AsyncSession, window: Window, per_day: Subquery, since: date | None
+) -> ChatTime:
     minutes = per_day.c.seconds / 60
     groups = [
         func.count().filter(minutes >= low, *(() if high is None else (minutes < high,)))
         for _, low, high in MINUTES
     ]
-    count, average, median, *grouped = (
+    recorded = func.count().filter(per_day.c.day >= since) if since is not None else literal(0)
+    count, recorded_count, average, median, *grouped = (
         await session.execute(
             select(
                 func.count(),
+                recorded,
                 func.avg(per_day.c.seconds),
                 func.percentile_cont(0.5).within_group(per_day.c.seconds),
                 *groups,
@@ -315,6 +322,7 @@ async def _chat_time(session: AsyncSession, window: Window, per_day: Subquery) -
     )
     return ChatTime(
         user_days=int(count),
+        recorded_user_days=int(recorded_count),
         active_user_days=int(active_user_days or 0),
         average_seconds=None if average is None else float(average),
         median_seconds=None if median is None else float(median),
@@ -323,8 +331,8 @@ async def _chat_time(session: AsyncSession, window: Window, per_day: Subquery) -
 
 
 async def _invites(session: AsyncSession, window: Window) -> Invites:
-    created = window.contains(india_day(Referral.created_at))
-    settled = window.contains(india_day(Referral.settled_at))
+    created = window.covers(Referral.created_at)
+    settled = window.covers(Referral.settled_at)
     onboarded = exists().where(
         Profile.user_id == Referral.invitee_user_id, Profile.onboarding_completed_at.is_not(None)
     )
@@ -341,7 +349,7 @@ async def _invites(session: AsyncSession, window: Window) -> Invites:
     coins_paid = await session.scalar(
         select(func.coalesce(func.sum(CoinTransaction.amount), 0)).where(
             CoinTransaction.kind == "referral_reward",
-            window.contains(india_day(CoinTransaction.created_at)),
+            window.covers(CoinTransaction.created_at),
         )
     )
     return Invites(

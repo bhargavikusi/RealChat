@@ -771,6 +771,26 @@ async def test_a_search_cancelled_during_a_refused_match_is_recorded_once(
     ]
 
 
+async def test_a_claim_that_ran_out_during_a_refused_match_is_recorded_as_ended(
+    matcher: Matcher,
+    queue: SearchQueue,
+    people: list[int],
+    session_factory: Sessions,
+    redis: Redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=10))
+
+    async def claim_expired_then_refused(session: AsyncSession, first: int, second: int) -> int:
+        await redis.delete(f"match:search:{b}")  # b's claim marker ran out
+        raise IntegrityError("insert", {}, Exception("simulated unique violation"))
+
+    monkeypatch.setattr(chat, "start_conversation", claim_expired_then_refused)
+    await matcher.tick(NOW)
+    assert await _finished(session_factory) == [("ended", False, NOW - timedelta(seconds=9), NOW)]
+
+
 async def test_a_cancel_returns_when_the_search_started(queue: SearchQueue) -> None:
     search_id, _ = await queue.start(1, 100.0)
     assert await queue.cancel(1, "older-search") is None

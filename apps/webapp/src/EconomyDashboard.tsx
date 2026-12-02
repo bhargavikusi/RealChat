@@ -89,7 +89,7 @@ export function EconomyDashboard({ data }: { data: Economy }) {
           <strong>{chats}</strong> chats started
         </li>
         <li>
-          <strong>{length(data.chat_lengths.average_seconds)}</strong> average chat (median{" "}
+          <strong>{length(data.chat_lengths.average_seconds)}</strong> average completed chat (median{" "}
           {length(data.chat_lengths.median_seconds)})
         </li>
         <li>
@@ -110,7 +110,9 @@ export function EconomyDashboard({ data }: { data: Economy }) {
         </li>
       </ul>
       <p className="hint">
-        Chats include those started by a chat request. Searches are counted from when they began to be recorded.
+        Chats include those started by a chat request; the average length is of chats that ended in this period.
+        Searches are counted from when they began to be recorded. A search ended by a chat request counts as ended
+        another way, and one lost in a server failure isn't counted.
       </p>
       <Chart
         title="Chats started"

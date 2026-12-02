@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
+import { duration } from "./charts";
 import type { QueueItem, Review } from "./api";
 
 const LAUNCH_DATA = "query_id=x&user=%7B%22id%22%3A1%7D&auth_date=1&hash=abc";
@@ -842,7 +843,8 @@ const ENGAGEMENT = {
   },
   habit: { days: 10, average_daily: 4.5, active: 18 },
   chat_time: {
-    user_days: 6,
+    user_days: 7,
+    recorded_user_days: 6,
     active_user_days: 24,
     average_seconds: 1500,
     median_seconds: 1200,
@@ -860,8 +862,12 @@ function analyticsHandler(role: "moderator" | "admin") {
     if (path.startsWith("/api/moderation/analytics/moderation?")) {
       return { status: 200, body: weekly ? { ...MODERATION, period: "12m", bucket_days: 7 } : MODERATION };
     }
-    if (path.startsWith("/api/moderation/analytics/economy?")) return { status: 200, body: ECONOMY };
-    if (path.startsWith("/api/moderation/analytics/engagement?")) return { status: 200, body: ENGAGEMENT };
+    if (path.startsWith("/api/moderation/analytics/economy?")) {
+      return { status: 200, body: weekly ? { ...ECONOMY, period: "12m", bucket_days: 7 } : ECONOMY };
+    }
+    if (path.startsWith("/api/moderation/analytics/engagement?")) {
+      return { status: 200, body: weekly ? { ...ENGAGEMENT, period: "12m", bucket_days: 7 } : ENGAGEMENT };
+    }
     if (path.startsWith("/api/moderation/analytics/revenue?")) {
       return { status: 200, body: weekly ? { ...REVENUE, period: "12m", bucket_days: 7 } : REVENUE };
     }
@@ -873,6 +879,18 @@ function tableCells(region: string): (string | null)[] {
   const chart = screen.getByRole("region", { name: region });
   return within(within(chart).getByRole("table")).getAllByRole("cell").map((cell) => cell.textContent);
 }
+
+describe("duration", () => {
+  it("rounds before choosing seconds or minutes", () => {
+    expect([duration(45), duration(59.4), duration(59.6), duration(750), duration(738000)]).toEqual([
+      "45 s",
+      "59 s",
+      "1 min",
+      "13 min",
+      "8 d 13 h",
+    ]);
+  });
+});
 
 describe("analytics", () => {
   beforeEach(() => {
@@ -1028,7 +1046,7 @@ describe("analytics", () => {
       .map((item) => item.textContent);
     expect(matching).toEqual([
       "4 chats started",
-      "13 min average chat (median 10 min)",
+      "13 min average completed chat (median 10 min)",
       "10 searches ended",
       "70.0% found a match",
       "20.0% timed out",
@@ -1079,8 +1097,14 @@ describe("analytics", () => {
         .map((item) => item.textContent),
     ).toEqual(["25 min average a day (median 20 min)", "25.0% of active days included a chat (6 of 24)"]);
     const byTime = screen.getByRole("table", { name: "Days by time in chats" });
+    // Person-days, not people: someone who chatted on two days counts twice.
+    expect(within(byTime).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual([
+      "Time in chats that day",
+      "Person-days",
+    ]);
     expect(within(byTime).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["1", "3", "1", "0", "1"]);
-    expect(tableCells("Average minutes in chats")).toEqual(["20", "0"]);
+    // No one chatted on the second day: no average, not 0.
+    expect(tableCells("Average minutes in chats")).toEqual(["20", "—"]);
     expect(tableCells("People chatting")).toEqual(["2", "0"]);
 
     expect(
@@ -1090,7 +1114,7 @@ describe("analytics", () => {
     ).toEqual(["4 invite links used", "3 of them finished onboarding", "2 rewards paid (40 coins)", "1 not rewarded"]);
   });
 
-  it("shows moderation and revenue by week over 12 months", async () => {
+  it("shows every dashboard by week over 12 months", async () => {
     serve(analyticsHandler("admin"));
     const user = userEvent.setup();
     render(<App />);
@@ -1100,6 +1124,8 @@ describe("analytics", () => {
     for (const [dashboard, chart] of [
       ["Moderation", "Reports by reason"],
       ["Revenue", "Stars paid"],
+      ["Economy & matching", "Coins earned"],
+      ["Users & engagement", "People chatting"],
     ] as const) {
       await user.click(screen.getByRole("button", { name: dashboard }));
       const region = await screen.findByRole("region", { name: chart });
@@ -1108,6 +1134,28 @@ describe("analytics", () => {
       expect(within(region).getAllByRole("columnheader")[0]?.textContent).toBe("Week");
       expect(screen.getByText("The charts below are by week in the selected period.")).toBeTruthy();
     }
+  });
+
+  it("leaves out the daily habit before any day of use is recorded", async () => {
+    serve((path, init) =>
+      path.startsWith("/api/moderation/analytics/engagement?")
+        ? {
+            status: 200,
+            body: {
+              ...ENGAGEMENT,
+              frequency: { ...ENGAGEMENT.frequency, measured_since: null },
+              habit: { days: 0, average_daily: null, active: 0 },
+            },
+          }
+        : analyticsHandler("admin")(path, init),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Analytics" }));
+    await screen.findByRole("list", { name: "Now" });
+    await user.click(screen.getByRole("button", { name: "Users & engagement" }));
+    expect(await screen.findByText("Days of use aren't recorded yet.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Daily habit" })).toBeNull();
   });
 
   it("offers to try again when a dashboard can't be loaded", async () => {

@@ -21,6 +21,7 @@ export interface Engagement {
   habit: { days: number; average_daily: number | null; active: number };
   chat_time: {
     user_days: number;
+    recorded_user_days: number;
     active_user_days: number;
     average_seconds: number | null;
     median_seconds: number | null;
@@ -42,13 +43,23 @@ function day(iso: string): string {
 }
 
 /** A table of how many users fall in each group. */
-function Groups({ title, groups, label }: { title: string; groups: [string, number][]; label: string }) {
+function Groups({
+  title,
+  groups,
+  label,
+  counted,
+}: {
+  title: string;
+  groups: [string, number][];
+  label: string;
+  counted: string;
+}) {
   return (
     <table className="data" aria-label={title}>
       <thead>
         <tr>
           <th scope="col">{label}</th>
-          <th scope="col">Users</th>
+          <th scope="col">{counted}</th>
         </tr>
       </thead>
       <tbody>
@@ -77,6 +88,7 @@ function FirstDaysTable({ title, found, days }: { title: string; found: FirstDay
           <Groups
             title={`${title}, by days active`}
             label="Days active"
+            counted="Users"
             groups={Object.entries(found.groups).map(([name, count]) => [name === "1" ? "1 day" : `${name} days`, count])}
           />
         </>
@@ -94,7 +106,8 @@ export function EngagementDashboard({ data }: { data: Engagement }) {
   const rows = data.buckets.map((bucket) => ({
     start: bucket.start,
     chatting: bucket.chat_user_days,
-    minutes: bucket.chat_user_days ? Math.round(bucket.chat_seconds / bucket.chat_user_days / 60) : 0,
+    // No one chatted: no average, so the line has a gap rather than a 0.
+    minutes: bucket.chat_user_days ? Math.round(bucket.chat_seconds / bucket.chat_user_days / 60) : undefined,
   }));
   const steps: [string, number][] = [
     ["started the bot", funnel.signed_up],
@@ -138,13 +151,14 @@ export function EngagementDashboard({ data }: { data: Engagement }) {
           <FirstDaysTable title="Days active in the first 30 days" found={frequency.first_30_days} days={30} />
         </>
       )}
-      <ul className="figures" aria-label="Daily habit">
-        <li>
-          <strong>{habit.average_daily === null ? "—" : habit.average_daily.toFixed(1)}</strong> active on an average day,
-          of {habit.active} active in the last {habit.days} days (
-          {habit.average_daily === null ? "—" : percent(habit.average_daily, habit.active)})
-        </li>
-      </ul>
+      {habit.average_daily !== null && (
+        <ul className="figures" aria-label="Daily habit">
+          <li>
+            <strong>{habit.average_daily.toFixed(1)}</strong> active on an average day, of {habit.active} active in the
+            last {habit.days} days ({percent(habit.average_daily, habit.active)})
+          </li>
+        </ul>
+      )}
 
       <h3>Time in chats</h3>
       <p className="hint">
@@ -157,13 +171,14 @@ export function EngagementDashboard({ data }: { data: Engagement }) {
           {time.median_seconds === null ? "—" : duration(time.median_seconds)})
         </li>
         <li>
-          <strong>{percent(time.user_days, time.active_user_days)}</strong> of active days included a chat (
-          {time.user_days} of {time.active_user_days})
+          <strong>{percent(time.recorded_user_days, time.active_user_days)}</strong> of active days included a chat (
+          {time.recorded_user_days} of {time.active_user_days})
         </li>
       </ul>
       <Groups
         title="Days by time in chats"
         label="Time in chats that day"
+        counted="Person-days"
         groups={MINUTE_GROUPS.map(([key, label]) => [label, time.groups[key] ?? 0])}
       />
       <PeriodNote weekly={weekly} />

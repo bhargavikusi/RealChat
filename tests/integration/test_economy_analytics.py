@@ -100,7 +100,7 @@ async def test_economy_and_matching_figures(
     await _chat(session_factory, first_start, now - first_start)
     await _chat(session_factory, now - 2 * DAY, 30 * MINUTE)
     await _chat(session_factory, now - 10 * DAY, 7 * DAY)
-    await _chat(session_factory, now - MINUTE, None)
+    await _chat(session_factory, max(midnight, now - MINUTE), None)
     # Searches that ended in the period, and one before it.
     await _search(session_factory, "matched", now, timedelta(seconds=30), paid=True)
     await _search(session_factory, "matched", now, timedelta(seconds=90))

@@ -2,7 +2,9 @@
 
 Each way a search ends is one atomic step in Redis that succeeds once, so recording
 right after it writes one row per search. A search that ends without such a step (its
-Redis key expired, or Redis was lost) isn't recorded.
+Redis key expired, or Redis was lost) isn't recorded. These are analytics, so a failed
+write is logged and the search is simply missing from the counts (owner decision): it
+never stops a match, a refund, or a message.
 """
 
 import logging
@@ -34,6 +36,20 @@ def record(
     queue score (a Unix time)."""
     started = min(datetime.fromtimestamp(started_at, UTC), ended_at)
     session.add(FinishedSearch(paid=paid, started_at=started, ended_at=ended_at, outcome=outcome))
+
+
+async def record_in(
+    session: AsyncSession, paid: bool, started_at: float, ended_at: datetime, outcome: str
+) -> None:
+    """Record a search that ended in the caller's session, and commit. A failure is
+    logged and rolled back rather than raised, so it never stops what the user asked
+    for; the caller has committed its own work first."""
+    try:
+        record(session, paid, started_at, ended_at, outcome)
+        await session.commit()
+    except Exception as exc:
+        await session.rollback()
+        logger.warning("could not record a finished search", extra=exception_summary(exc))
 
 
 async def record_now(

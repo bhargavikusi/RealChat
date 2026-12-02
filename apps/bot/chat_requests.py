@@ -460,10 +460,11 @@ async def _end_search(session: AsyncSession, search_queue: SearchQueue, user_id:
     if current is None or started is None:
         return False
     search = parse_search(current)
+    paid = search.wants is not None
+    refunded = paid and await release_search_hold(session, user_id, search.token)
     # Connected by a chat request rather than a match (D-072).
-    history.record(session, search.wants is not None, started, _now(), "ended")
-    await session.commit()
-    return search.wants is not None and await release_search_hold(session, user_id, search.token)
+    await history.record_in(session, paid, started, _now(), "ended")
+    return refunded
 
 
 async def _connect(
