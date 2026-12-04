@@ -372,6 +372,79 @@ SPECS: dict[SettingKey, SettingSpec] = {
 }
 
 
+# Where each setting is listed in the admin panel (D-072), in this order.
+GROUPS: tuple[tuple[str, tuple[SettingKey, ...]], ...] = (
+    (
+        "Matching",
+        (SettingKey.MATCH_REPEAT_WINDOW_SECONDS, SettingKey.MATCH_SEARCH_TIMEOUT_SECONDS),
+    ),
+    (
+        "Chats & Private mode",
+        (
+            SettingKey.CHAT_IDLE_NOTICE_SECONDS,
+            SettingKey.CHAT_IDLE_GRACE_SECONDS,
+            SettingKey.CHAT_RETENTION_DAYS,
+            SettingKey.PRIVATE_MODE_HOURS,
+            SettingKey.VIEW_ONCE_SECONDS,
+            SettingKey.PRIVATE_ENDED_ASK_SECONDS,
+        ),
+    ),
+    (
+        "Coins & rewards",
+        (
+            SettingKey.WELCOME_BONUS_COINS,
+            SettingKey.INVITE_REWARD_COINS,
+            SettingKey.INVITE_REWARDS_PER_DAY,
+            SettingKey.DAILY_REWARD_ON,
+            SettingKey.DAILY_REWARD_COINS,
+        ),
+    ),
+    (
+        "Paid features",
+        (
+            SettingKey.PAID_MATCH_COINS,
+            SettingKey.DIRECT_MESSAGE_COINS,
+            SettingKey.CHAT_REQUEST_COINS,
+            SettingKey.CHAT_REQUEST_ACTIVE_MINUTES,
+            SettingKey.CHAT_REQUEST_EXPIRY_MINUTES,
+            SettingKey.CHAT_REQUEST_SWITCH_SECONDS,
+            SettingKey.ACTIVITY_ALERT_COINS,
+            SettingKey.ACTIVITY_ALERT_DAYS,
+        ),
+    ),
+    (
+        "Coin packs & VIP",
+        (
+            SettingKey.PACK_1_COINS,
+            SettingKey.PACK_1_STARS,
+            SettingKey.PACK_2_COINS,
+            SettingKey.PACK_2_STARS,
+            SettingKey.PACK_3_COINS,
+            SettingKey.PACK_3_STARS,
+            SettingKey.PACK_4_COINS,
+            SettingKey.PACK_4_STARS,
+            SettingKey.VIP_STARS,
+            SettingKey.VIP_DAYS,
+            SettingKey.VIP_COINS,
+        ),
+    ),
+    (
+        "People & limits",
+        (
+            SettingKey.PAST_CHATS_DAYS,
+            SettingKey.VISITS_DAYS,
+            SettingKey.USERID_MISSES_PER_HOUR,
+            SettingKey.LIKE_NOTICE_GAP_HOURS,
+            SettingKey.REPORTS_PER_DAY,
+        ),
+    ),
+    ("Reports & reminders", (SettingKey.REMINDER_LOCAL_HOUR, SettingKey.REPORT_SUMMARY_HOUR)),
+)
+GROUP_OF = {key: group for group, keys in GROUPS for key in keys}
+# Settings that are a switch: 0 is off and 1 is on.
+SWITCHES = frozenset({SettingKey.DAILY_REWARD_ON})
+
+
 async def load_values(session: AsyncSession) -> dict[SettingKey, int]:
     """Every setting's current value, read from the database."""
     # Plain columns, not ORM objects, so values already loaded in this session are

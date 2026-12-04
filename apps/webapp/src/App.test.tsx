@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import { duration } from "./charts";
+import { when } from "./labels";
 import type { QueueItem, Review } from "./api";
 
 const LAUNCH_DATA = "query_id=x&user=%7B%22id%22%3A1%7D&auth_date=1&hash=abc";
@@ -1205,5 +1206,171 @@ describe("analytics", () => {
     expect(await screen.findByText("The analytics couldn't be loaded.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "All time" })).toBeNull();
     act(() => hold?.());
+  });
+});
+
+const SETTINGS = [
+  {
+    key: "match_search_timeout_seconds",
+    group: "Matching",
+    label: "Search time limit",
+    unit: "seconds",
+    note: "",
+    switch: false,
+    value: 120,
+    default: 120,
+    minimum: 30,
+    maximum: 1800,
+  },
+  {
+    key: "daily_reward_on",
+    group: "Coins & rewards",
+    label: "Daily reward",
+    unit: "",
+    note: "",
+    switch: true,
+    value: 1,
+    default: 1,
+    minimum: 0,
+    maximum: 1,
+  },
+  {
+    key: "paid_match_coins",
+    group: "Paid features",
+    label: "Paid chat: price",
+    unit: "coins",
+    note: "charged only on a match",
+    switch: false,
+    value: 5,
+    default: 2,
+    minimum: 1,
+    maximum: 1000,
+  },
+];
+
+const HISTORY = [
+  { at: "2026-12-01T10:00:00Z", nickname: "Admin Ann", old_value: "2", new_value: "5", reason: "Weekend promo" },
+  { at: "2026-11-20T10:00:00Z", nickname: null, old_value: "3", new_value: "2", reason: null },
+];
+
+function settingsHandler(role: "moderator" | "admin", change: { status: number; body: unknown } = { status: 200, body: { old: 5, value: 7 } }) {
+  return (path: string, init: RequestInit): { status: number; body: unknown } => {
+    if (path === "/api/moderation/settings") return { status: 200, body: SETTINGS };
+    if (path.endsWith("/history")) return { status: 200, body: HISTORY };
+    if (path.startsWith("/api/moderation/settings/") && init.method === "POST") return change;
+    return lookupHandler(role)(path, init);
+  };
+}
+
+async function openSettings(role: "moderator" | "admin" = "admin", change?: { status: number; body: unknown }) {
+  serve(settingsHandler(role, change));
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  await screen.findByRole("region", { name: "Matching" });
+  return user;
+}
+
+describe("settings", () => {
+  it("is offered to admins only", async () => {
+    serve(settingsHandler("moderator"));
+    render(<App />);
+    await screen.findByRole("button", { name: "Lookup" });
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+  });
+
+  it("lists the settings by group, and searches them", async () => {
+    const user = await openSettings();
+    expect(calls.at(-1)?.path).toBe("/api/moderation/settings");
+    const paid = screen.getByRole("region", { name: "Paid features" });
+    expect(within(paid).getByRole("button").textContent).toBe(
+      "Paid chat: price5 coins · 1–1,000 · charged only on a match",
+    );
+    const matching = screen.getByRole("region", { name: "Matching" });
+    expect(within(matching).getByRole("button").textContent).toBe("Search time limitDefault120 seconds · 30–1,800");
+    expect(within(screen.getByRole("region", { name: "Coins & rewards" })).getByRole("button").textContent).toBe(
+      "Daily rewardDefaultOn",
+    );
+
+    await user.type(screen.getByLabelText("Search settings"), "price");
+    expect(screen.queryByRole("region", { name: "Matching" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Paid features" })).toBeTruthy();
+    await user.clear(screen.getByLabelText("Search settings"));
+    await user.type(screen.getByLabelText("Search settings"), "nothing like this");
+    expect(screen.getByText("No setting matches “nothing like this”.")).toBeTruthy();
+  });
+
+  it("changes a setting after Telegram's confirmation, and shows its history", async () => {
+    const user = await openSettings();
+    await user.type(screen.getByLabelText("Search settings"), "price");
+    await user.click(within(screen.getByRole("region", { name: "Paid features" })).getByRole("button"));
+    await waitFor(() => expect(calls.at(-1)?.path).toBe("/api/moderation/settings/paid_match_coins/history"));
+    const history = await screen.findByRole("region", { name: "History" });
+    await within(history).findByText(/Weekend promo/);
+    expect(within(history).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      `2 coins → 5 coins${when("2026-12-01T10:00:00Z")} · Admin Ann · “Weekend promo”`,
+      `3 coins → 2 coins${when("2026-11-20T10:00:00Z")} · Deleted account`,
+    ]);
+
+    const input = screen.getByLabelText(/New value/);
+    await user.clear(input);
+    await user.type(input, "7");
+    await user.type(screen.getByLabelText(/Reason/), "  Holiday  ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(window.Telegram?.WebApp?.showConfirm).toHaveBeenCalledWith(
+      "Change “Paid chat: price” from 5 coins to 7 coins?",
+      expect.any(Function),
+    );
+    const sent = calls.find((call) => call.init.method === "POST");
+    expect(sent?.path).toBe("/api/moderation/settings/paid_match_coins");
+    expect(JSON.parse(String(sent?.init.body))).toEqual({ value: 7, expected: 5, reason: "Holiday" });
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    // The history is loaded again.
+    await waitFor(() => expect(calls.at(-1)?.path).toBe("/api/moderation/settings/paid_match_coins/history"));
+
+    // Back to the list, with the search kept.
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    expect((await screen.findByLabelText<HTMLInputElement>("Search settings")).value).toBe("price");
+  });
+
+  it("refuses values outside the range, and sends nothing when not confirmed", async () => {
+    const user = await openSettings();
+    await user.click(within(screen.getByRole("region", { name: "Paid features" })).getByRole("button"));
+    const input = await screen.findByLabelText(/New value/);
+    await user.clear(input);
+    await user.type(input, "1001");
+    expect(screen.getByText("Enter a whole number from 1 to 1,000.")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    await user.clear(input);
+    await user.type(input, "8");
+    confirmAnswer = false;
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(calls.some((call) => call.init.method === "POST")).toBe(false);
+  });
+
+  it("says when someone changed it meanwhile", async () => {
+    const user = await openSettings("admin", { status: 409, body: { error: "changed" } });
+    await user.click(within(screen.getByRole("region", { name: "Paid features" })).getByRole("button"));
+    const input = await screen.findByLabelText(/New value/);
+    await user.clear(input);
+    await user.type(input, "9");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText("Someone changed this setting meanwhile. Go back and open it again."),
+    ).toBeTruthy();
+  });
+
+  it("switches an on/off setting", async () => {
+    const user = await openSettings();
+    await user.click(within(screen.getByRole("region", { name: "Coins & rewards" })).getByRole("button"));
+    await user.click(await screen.findByLabelText("Off"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(window.Telegram?.WebApp?.showConfirm).toHaveBeenCalledWith(
+      "Change “Daily reward” from On to Off?",
+      expect.any(Function),
+    );
+    const sent = calls.find((call) => call.init.method === "POST");
+    expect(JSON.parse(String(sent?.init.body))).toEqual({ value: 0, expected: 1 });
   });
 });
