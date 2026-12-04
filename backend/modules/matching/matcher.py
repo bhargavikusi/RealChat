@@ -299,21 +299,14 @@ class Matcher:
         except BaseException:
             # A database failure must not lose the searches: put both back, then fail.
             for user in claimed:
-                await self._queue.requeue(user)
+                await self._put_back(user, now)
             raise
         if conversation_id is None:
             # Not matched: whoever can still be matched goes back in their old place.
             for user in claimed:
                 paid = history.is_paid(user.search_id)
                 if user.user_id in eligible:
-                    if not await self._queue.requeue(user):
-                        # Cancelled while the match was being made, or its claim ran
-                        # out: either way it ends here.
-                        cancelled = await self._queue.current(user.user_id) == CANCELLED
-                        outcome = "cancelled" if cancelled else "ended"
-                        await history.record_now(
-                            self._sessions, paid, user.started_at, now, outcome
-                        )
+                    await self._put_back(user, now)
                 else:
                     await self._release(user)
                     await history.record_now(self._sessions, paid, user.started_at, now, "ended")
@@ -328,6 +321,21 @@ class Matcher:
             # The match stands; a user who cannot be reached is handled with chat endings.
             logger.warning("could not notify a match", extra=exception_summary(exc))
         return True
+
+    async def _put_back(self, claimed: Claimed, now: datetime) -> None:
+        """Put a claimed search back in the queue. If it can't go back, it was cancelled
+        while the match was being made, or its claim ran out: either way it ends here,
+        and is recorded as such (D-072)."""
+        if await self._queue.requeue(claimed):
+            return
+        cancelled = await self._queue.current(claimed.user_id) == CANCELLED
+        await history.record_now(
+            self._sessions,
+            history.is_paid(claimed.search_id),
+            claimed.started_at,
+            now,
+            "cancelled" if cancelled else "ended",
+        )
 
     async def _release(self, claimed: Claimed) -> None:
         """Release a claimed search. On a Redis failure the claim marker simply expires."""

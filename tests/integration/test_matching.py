@@ -835,6 +835,37 @@ async def test_a_search_whose_details_are_lost_is_not_recorded(
     assert await _finished(session_factory) == []
 
 
+async def test_a_search_cancelled_during_a_database_failure_is_recorded(
+    matcher: Matcher,
+    queue: SearchQueue,
+    people: list[int],
+    session_factory: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=10))
+    real = chat.eligible_for_matching
+
+    async def cancelled_then_failing(
+        *args: object, lock: bool = False, **kwargs: object
+    ) -> set[int]:
+        if lock:
+            # b presses Cancel while the matcher holds both searches, then the database
+            # fails.
+            assert not await queue.cancel(b, str(await queue.current_search(b)))
+            raise ConnectionError("simulated database outage")
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(chat, "eligible_for_matching", cancelled_then_failing)
+    with pytest.raises(ConnectionError):
+        await matcher.tick(NOW)
+    # a is back in the queue; b's search ended by its Cancel.
+    assert [user for user, _ in await queue.waiting(10, started_after=0)] == [a]
+    assert await _finished(session_factory) == [
+        ("cancelled", False, NOW - timedelta(seconds=9), NOW)
+    ]
+
+
 async def test_a_cancel_returns_when_the_search_started(queue: SearchQueue) -> None:
     search_id, _ = await queue.start(1, 100.0)
     assert await queue.cancel(1, "older-search") is None
