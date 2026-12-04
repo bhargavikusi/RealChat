@@ -1,4 +1,4 @@
-import { Chart, COLORS, PeriodNote } from "./charts";
+import { Chart, COLORS, duration, PeriodNote } from "./charts";
 import { REASONS, when } from "./labels";
 
 export interface ModerationFigures {
@@ -34,16 +34,6 @@ const ACTION_COLUMNS: [string, string][] = [
   ["lift", "Lifted"],
   ["close", "Closed"],
 ];
-
-/** A length of time, roughly: "45 min", "3 h 20 min", "2 d 4 h". */
-export function duration(seconds: number): string {
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
-  const days = Math.floor(hours / 24);
-  return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`;
-}
 
 /** An account as listed: lookup can't find a deleted one, so it has no name. */
 function name(nickname: string | null, publicId: string | null): string {

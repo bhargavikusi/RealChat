@@ -881,10 +881,21 @@ Work happens on short-lived issue branches, such as `feature/12-onboarding`, cre
   * first-time VIP buyers;
   * all time: Stars kept, refunds due, and VIP conversion (owner decision): the share of existing onboarded accounts with at least one kept VIP pass, and how many have two or more.
   * Stars are what users paid through Telegram, not earnings; the screen says so.
-* Charts use Recharts (owner choice), loaded only when Analytics is opened, with a data table under each chart. Analytics opens on Growth, with Moderation and Revenue a tap away; going back from an account opened there returns to the same dashboard and period.
+* Economy and matching analytics (admins only, audited as `analytics_viewed`), for the same periods:
+  * coins moved, by ledger kind: earned (welcome bonus, daily reward, invites, bought, with VIP, alert refunds, admin grants), spent (paid chats, direct messages, chat requests, activity alerts), and taken back (corrections, deleted accounts, refunded purchases); and the coins users hold now;
+  * chats started (by a match or a chat request), and the average and median length of chats that ended in the period;
+  * searches by how they ended, paid searches, and the average and median wait for a match.
+* Searches are recorded in PostgreSQL once they end (owner decision: the live queue stays in Redis for speed, and what is kept goes in PostgreSQL), in `match_searches`: paid or free, start, end, and outcome, with no user id, kept 400 days. Searches are counted from when it ships. Recording is best effort (owner decision): a failed write is logged and the search goes uncounted, with no retry, and it never stops a match, a refund, or a message.
+* Users and engagement analytics (admins only, audited as `analytics_viewed`), for the same periods:
+  * a funnel of the accounts that signed up in the period and still exist (owner decision): started the bot, finished onboarding, had a first chat, made a purchase that wasn't refunded;
+  * how often people come back (owner decision: how often and how long, not only whether): days active in their first 7 and 30 days, in groups and on average, and the share who came back within 1, 7, and 30 days, each counted once that time has passed. Days of use are counted from the first recorded one, so earlier sign-ups are "not measured" (owner decision);
+  * the daily habit: average daily active users over the last 30 days (or since recording began), against everyone active in that time;
+  * time in chats: each person's time from a chat's start to its end (or now), on the day it started, as the average and median per day chatted, in groups, and per day or week. It is time chatting in RealChat; Telegram doesn't tell bots how long anyone has the app open, and the screen says so;
+  * invites: links used, invitees who finished onboarding, rewards paid and not paid, and the coins paid.
+* Charts use Recharts (owner choice), loaded only when Analytics is opened, with a data table under each chart. Analytics opens on Growth, with Moderation, Revenue, Economy & matching, and Users & engagement a tap away; going back from an account opened there returns to the same dashboard and period.
 * The legal documents move to version 1.2 (effective 24 November 2026). The version is shared, so users accept both the User Agreement and the Privacy Policy again, although only the Privacy Policy's text changes: it now says the days of use are recorded (by India date), kept about 400 days, and erased on deletion, and that usage is analysed as totals only.
 
-**Why:** Owner request for an admin page to see all users and find groups such as VIPs or the most active, and for growth, moderation, and revenue analytics, with least privilege (admins only) and auditing.
+**Why:** Owner request for an admin page to see all users and find groups such as VIPs or the most active, and for growth, moderation, revenue, economy, matching, funnel, and engagement analytics, with least privilege (admins only) and auditing.
 
 ## Open
 

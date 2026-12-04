@@ -32,7 +32,7 @@ from backend.modules.users.models import User
 from backend.modules.users.service import Notification
 from backend.modules.users.terms import TERMS_VERSION
 from tests.support.chat import USER_ID, Chat, complete_onboarding
-from tests.support.db import wait_until_blocked
+from tests.support.db import finished_searches, wait_until_blocked
 from tests.support.world import (
     BOB_ID,
     MESSAGE,
@@ -490,6 +490,8 @@ async def test_a_busy_sender_switches_and_their_paid_search_is_returned(
     card = last_to(world.alice.session, USER_ID)
     assert text_of(card).startswith(f"{cr.CONNECTED}\n{ch.COINS_RETURNED}")
     assert await balance(session_factory, USER_ID) == before
+    # The search ended by the connection, not by a match (D-072).
+    assert await finished_searches(session_factory) == [("ended", True)]
     assert await statuses(session_factory) == ["connected"]
 
 

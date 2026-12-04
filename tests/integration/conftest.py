@@ -80,15 +80,18 @@ def migrated_database_url(integration_settings: IntegrationSettings) -> str:
 
 async def empty_tables(connection: AsyncConnection) -> None:
     """Empty every table, for a test that starts from nothing. CASCADE covers tables that
-    reference users; app_settings and telegram_deletions reference nothing, so they are
-    listed themselves. The audit log, the coin ledger, and Stars payments refuse TRUNCATE,
-    so those guards are switched off for this transaction only. This runs only against
-    the isolated test database (TEST_DATABASE_URL)."""
+    reference users; app_settings, telegram_deletions, and match_searches reference
+    nothing, so they are listed themselves. The audit log, the coin ledger, and Stars
+    payments refuse TRUNCATE, so those guards are switched off for this transaction only.
+    This runs only against the isolated test database (TEST_DATABASE_URL)."""
     guarded = ("admin_audit_log", "coin_transactions", "stars_payments")
     for table in guarded:
         await connection.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER {table}_no_truncate"))
     await connection.execute(
-        text("TRUNCATE users, app_settings, telegram_deletions RESTART IDENTITY CASCADE")
+        text(
+            "TRUNCATE users, app_settings, telegram_deletions, match_searches "
+            "RESTART IDENTITY CASCADE"
+        )
     )
     for table in guarded:
         await connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {table}_no_truncate"))

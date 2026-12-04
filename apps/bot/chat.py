@@ -61,6 +61,7 @@ from backend.config.settings import BotSettings
 from backend.core.logging import exception_summary
 from backend.modules.chat import service as chat
 from backend.modules.coins import service as coins
+from backend.modules.matching import history
 from backend.modules.matching.queue import (
     SearchQueue,
     new_token,
@@ -292,13 +293,19 @@ async def on_cancel_search(
 ) -> None:
     user = await users.get_or_create_user(session, query.from_user.id)
     await session.commit()
-    if not callback_data.search or not await search_queue.cancel(user.id, callback_data.search):
+    started = (
+        await search_queue.cancel(user.id, callback_data.search) if callback_data.search else None
+    )
+    if started is None:
         await query.answer(SEARCH_ENDED)
         return
     await query.answer()
     search = parse_search(callback_data.search)
     refunded = search.wants is not None and await release_search_hold(
         session, user.id, search.token
+    )
+    await history.record_in(
+        session, search.wants is not None, started, datetime.now(UTC), "cancelled"
     )
     text = f"{SEARCH_CANCELLED} {COINS_RETURNED}" if refunded else SEARCH_CANCELLED
     await bot.send_message(query.from_user.id, text, reply_markup=main_keyboard())

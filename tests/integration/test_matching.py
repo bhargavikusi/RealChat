@@ -14,8 +14,11 @@ from backend.modules.admin import service as admin
 from backend.modules.admin.settings import RuntimeSettings, SettingKey
 from backend.modules.chat import service as chat
 from backend.modules.chat.models import Conversation, ConversationParticipant
+from backend.modules.matching import history
 from backend.modules.matching import matcher as matcher_module
+from backend.modules.matching.history import SearchRetention
 from backend.modules.matching.matcher import Matcher
+from backend.modules.matching.models import FinishedSearch
 from backend.modules.matching.queue import CLAIM_TTL_SECONDS, VIP_KEY, SearchQueue
 from backend.modules.users import service as users
 from backend.modules.users.models import User
@@ -689,3 +692,198 @@ async def test_an_ended_vip_gets_no_priority(
     await matcher.tick(NOW)
     assert notifier.matches == [(a, b)]
     assert [user for user, _ in await queue.waiting(10, started_after=0)] == [former]
+
+
+# --- Finished searches (D-072) -------------------------------------------------------
+
+
+async def _finished(sessions: Sessions) -> list[tuple[str, bool, datetime, datetime]]:
+    async with sessions() as session:
+        rows = await session.execute(
+            select(
+                FinishedSearch.outcome,
+                FinishedSearch.paid,
+                FinishedSearch.started_at,
+                FinishedSearch.ended_at,
+            ).order_by(FinishedSearch.id)
+        )
+        return [tuple(row) for row in rows.all()]  # type: ignore[misc]
+
+
+async def test_a_match_records_both_searches_once(
+    matcher: Matcher, queue: SearchQueue, people: list[int], session_factory: Sessions
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=30))
+    await matcher.tick(NOW)
+    await matcher.tick(NOW)
+    assert await _finished(session_factory) == [
+        ("matched", False, NOW - timedelta(seconds=30), NOW),
+        ("matched", False, NOW - timedelta(seconds=29), NOW),
+    ]
+
+
+async def test_a_timed_out_search_is_recorded_as_paid_or_free(
+    matcher: Matcher, queue: SearchQueue, people: list[int], session_factory: Sessions
+) -> None:
+    a, b = people[:2]
+    started = NOW - timedelta(seconds=121)
+    await queue.start(a, started.timestamp(), "abcd-female")
+    await queue.start(b, started.timestamp() + 1)
+    await matcher.tick(NOW)
+    assert await _finished(session_factory) == [
+        ("timed_out", True, started, NOW),
+        ("timed_out", False, started + timedelta(seconds=1), NOW),
+    ]
+
+
+async def test_a_dropped_search_is_recorded_as_ended(
+    matcher: Matcher, queue: SearchQueue, people: list[int], session_factory: Sessions
+) -> None:
+    a, b = people[:2]
+    async with session_factory() as session:
+        await session.execute(update(User).where(User.id == b).values(status="banned"))
+        await session.commit()
+    await _search(queue, a, b, at=NOW - timedelta(seconds=10))
+    await matcher.tick(NOW)
+    assert await _finished(session_factory) == [("ended", False, NOW - timedelta(seconds=9), NOW)]
+
+
+async def test_a_search_cancelled_during_a_refused_match_is_recorded_once(
+    matcher: Matcher,
+    queue: SearchQueue,
+    people: list[int],
+    session_factory: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=10))
+
+    async def cancelled_then_refused(session: AsyncSession, first: int, second: int) -> int:
+        # b presses Cancel while the matcher holds both searches.
+        assert not await queue.cancel(b, str(await queue.current_search(b)))
+        raise IntegrityError("insert", {}, Exception("simulated unique violation"))
+
+    monkeypatch.setattr(chat, "start_conversation", cancelled_then_refused)
+    await matcher.tick(NOW)
+    # a goes back in the queue and hasn't finished; b's search ended by its Cancel.
+    assert await _finished(session_factory) == [
+        ("cancelled", False, NOW - timedelta(seconds=9), NOW)
+    ]
+
+
+async def test_a_claim_that_ran_out_during_a_refused_match_is_recorded_as_ended(
+    matcher: Matcher,
+    queue: SearchQueue,
+    people: list[int],
+    session_factory: Sessions,
+    redis: Redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=10))
+
+    async def claim_expired_then_refused(session: AsyncSession, first: int, second: int) -> int:
+        await redis.delete(f"match:search:{b}")  # b's claim marker ran out
+        raise IntegrityError("insert", {}, Exception("simulated unique violation"))
+
+    monkeypatch.setattr(chat, "start_conversation", claim_expired_then_refused)
+    await matcher.tick(NOW)
+    assert await _finished(session_factory) == [("ended", False, NOW - timedelta(seconds=9), NOW)]
+
+
+async def test_a_failed_record_never_undoes_a_match(
+    matcher: Matcher,
+    queue: SearchQueue,
+    notifier: RecordingNotifier,
+    people: list[int],
+    session_factory: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=30))
+
+    def refused_row(
+        session: AsyncSession, paid: bool, started_at: float, ended_at: datetime, outcome: str
+    ) -> None:
+        # A row the database refuses (an unknown outcome), inside the match.
+        session.add(
+            FinishedSearch(paid=paid, started_at=ended_at, ended_at=ended_at, outcome="unknown")
+        )
+
+    monkeypatch.setattr(history, "record", refused_row)
+    await matcher.tick(NOW)
+    assert notifier.matches == [(a, b)]
+    assert await _open_pairs(session_factory) == {frozenset((a, b))}
+    assert await _finished(session_factory) == []
+
+
+async def test_a_search_whose_details_are_lost_is_not_recorded(
+    matcher: Matcher,
+    queue: SearchQueue,
+    notifier: RecordingNotifier,
+    people: list[int],
+    session_factory: Sessions,
+    redis: Redis,
+) -> None:
+    a = people[0]
+    await queue.start(a, (NOW - timedelta(seconds=121)).timestamp(), "abcd-female")
+    await redis.delete(f"match:search:{a}")  # its key expired; the queue entry remains
+    await matcher.tick(NOW)
+    assert notifier.expired == [a]
+    # Whether it was paid isn't known, so it isn't counted as a free search.
+    assert await _finished(session_factory) == []
+
+
+async def test_a_search_cancelled_during_a_database_failure_is_recorded(
+    matcher: Matcher,
+    queue: SearchQueue,
+    people: list[int],
+    session_factory: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a, b = people[:2]
+    await _search(queue, a, b, at=NOW - timedelta(seconds=10))
+    real = chat.eligible_for_matching
+
+    async def cancelled_then_failing(
+        *args: object, lock: bool = False, **kwargs: object
+    ) -> set[int]:
+        if lock:
+            # b presses Cancel while the matcher holds both searches, then the database
+            # fails.
+            assert not await queue.cancel(b, str(await queue.current_search(b)))
+            raise ConnectionError("simulated database outage")
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(chat, "eligible_for_matching", cancelled_then_failing)
+    with pytest.raises(ConnectionError):
+        await matcher.tick(NOW)
+    # a is back in the queue; b's search ended by its Cancel.
+    assert [user for user, _ in await queue.waiting(10, started_after=0)] == [a]
+    assert await _finished(session_factory) == [
+        ("cancelled", False, NOW - timedelta(seconds=9), NOW)
+    ]
+
+
+async def test_a_cancel_returns_when_the_search_started(queue: SearchQueue) -> None:
+    search_id, _ = await queue.start(1, 100.0)
+    assert await queue.cancel(1, "older-search") is None
+    assert await queue.cancel(1, search_id) == 100.0
+    assert await queue.cancel(1, search_id) is None
+
+
+async def test_finished_searches_are_kept_400_days(redis: Redis, session_factory: Sessions) -> None:
+    async with session_factory() as session:
+        for days in (401, 399):
+            ended = NOW - timedelta(days=days)
+            session.add(
+                FinishedSearch(paid=False, started_at=ended, ended_at=ended, outcome="matched")
+            )
+        await session.commit()
+    job = SearchRetention(redis, session_factory)
+    assert await job.tick(NOW) == 1
+    assert await job.tick(NOW) is None  # once a day
+    assert [ended for _, _, _, ended in await _finished(session_factory)] == [
+        NOW - timedelta(days=399)
+    ]

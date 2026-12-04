@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { PERIODS, SECTIONS, type AnalyticsChoice, type Period, type Section } from "./analytics";
 import { ApiError, getJson, type Failure } from "./api";
 import { Chart, COLORS, PeriodNote } from "./charts";
+import { EconomyDashboard, type Economy } from "./EconomyDashboard";
+import { EngagementDashboard, type Engagement } from "./EngagementDashboard";
 import { ModerationDashboard, type ModerationFigures } from "./ModerationDashboard";
 import { RevenueDashboard, type Revenue } from "./RevenueDashboard";
 
@@ -33,7 +35,9 @@ export interface Growth {
 type Loaded =
   | { section: "growth"; data: Growth }
   | { section: "moderation"; data: ModerationFigures }
-  | { section: "revenue"; data: Revenue };
+  | { section: "revenue"; data: Revenue }
+  | { section: "economy"; data: Economy }
+  | { section: "engagement"; data: Engagement };
 
 /** Growth totals; no individual is shown. */
 function GrowthDashboard({ data }: { data: Growth }) {
@@ -192,6 +196,8 @@ export function AnalyticsView({ launchData, choice, onChoice, onOpenAccount, onF
         <ModerationDashboard data={current.data} onOpenAccount={onOpenAccount} />
       )}
       {current?.section === "revenue" && <RevenueDashboard data={current.data} />}
+      {current?.section === "economy" && <EconomyDashboard data={current.data} />}
+      {current?.section === "engagement" && <EngagementDashboard data={current.data} />}
     </section>
   );
 }

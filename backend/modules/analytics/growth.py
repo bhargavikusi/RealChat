@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from redis.asyncio import Redis
 from sqlalchemy import Date, delete, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import ColumnElement
 
 from backend.modules.analytics.periods import SPANS, ZONE, Period, Window, india_day
@@ -59,12 +60,15 @@ class Growth:
 
 
 async def _per_bucket(
-    session: AsyncSession, window: Window, day: ColumnElement[date], *where: ColumnElement[bool]
+    session: AsyncSession,
+    window: Window,
+    moment: InstrumentedAttribute[datetime] | InstrumentedAttribute[datetime | None],
+    *where: ColumnElement[bool],
 ) -> dict[date, int]:
-    """Counts by bucket start for rows whose India day falls in the window."""
+    """Counts by bucket start for rows whose time falls in the window."""
     rows = await session.execute(
-        select(window.bucket(day), func.count())
-        .where(window.contains(day), *where)
+        select(window.bucket(india_day(moment)), func.count())
+        .where(window.covers(moment), *where)
         .group_by(literal_column("1"))
     )
     return {row[0]: int(row[1]) for row in rows.all()}
@@ -75,17 +79,17 @@ async def growth(
 ) -> Growth:
     """The growth figures for `period`, ending today (India). The view is audited."""
     window = Window.of(period, now)
-    signups = await _per_bucket(session, window, india_day(User.created_at))
+    signups = await _per_bucket(session, window, User.created_at)
     onboarded = await _per_bucket(
         session,
         window,
-        india_day(Profile.onboarding_completed_at),
+        Profile.onboarding_completed_at,
         Profile.onboarding_completed_at.is_not(None),
     )
     vip = await _per_bucket(
         session,
         window,
-        india_day(StarsPayment.created_at),
+        StarsPayment.created_at,
         StarsPayment.status == "paid",
         StarsPayment.invoice_id.in_(select(StarsInvoice.id).where(StarsInvoice.product == "vip")),
     )

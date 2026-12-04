@@ -31,7 +31,9 @@ from backend.core.logging import exception_summary
 from backend.modules.admin.settings import RuntimeSettings, SettingKey
 from backend.modules.chat import service as chat
 from backend.modules.coins import service as coins
+from backend.modules.matching import history
 from backend.modules.matching.queue import (
+    CANCELLED,
     Claimed,
     Search,
     SearchQueue,
@@ -232,8 +234,14 @@ class Matcher:
 
         dropped = [(user_id, started) for user_id, started in searches if user_id not in eligible]
         for user_id, started in dropped:
-            if await self._queue.remove(user_id, started) and user_id in choices:
-                await self._release_hold(user_id, choices[user_id], now)
+            if not await self._queue.remove(user_id, started):
+                continue
+            search = choices.get(user_id)
+            if search is not None:  # unknown details go unrecorded, as for time-outs
+                await history.record_now(
+                    self._sessions, search.wants is not None, started, now, "ended"
+                )
+                await self._release_hold(user_id, search, now)
 
         def can_pair(first: int, second: int) -> bool:
             # Each must fit the other's choice: a free search fits anyone (D-050).
@@ -250,13 +258,18 @@ class Matcher:
     async def _expire(self, started_before: float, now: datetime) -> int:
         expired = 0
         candidates = await self._queue.started_before(started_before, BATCH_SIZE)
-        choices = await self._queue.searches(candidates)
-        for user_id in candidates:
+        choices = await self._queue.searches([user_id for user_id, _ in candidates])
+        for user_id, started in candidates:
             # The script re-checks the start time, so a search restarted meanwhile stays.
             if not await self._queue.expire(user_id, started_before):
                 continue
             expired += 1
             search = choices.get(user_id)
+            if search is not None:
+                # Without its details (Redis lost them) it isn't known whether it was
+                # paid, so it goes unrecorded rather than counted wrongly.
+                paid = search.wants is not None
+                await history.record_now(self._sessions, paid, started, now, "timed_out")
             refunded = search is not None and await self._release_hold(user_id, search, now)
             try:
                 await self._notifier.search_expired(user_id, refunded)
@@ -286,15 +299,17 @@ class Matcher:
         except BaseException:
             # A database failure must not lose the searches: put both back, then fail.
             for user in claimed:
-                await self._queue.requeue(user)
+                await self._put_back(user, now)
             raise
         if conversation_id is None:
             # Not matched: whoever can still be matched goes back in their old place.
             for user in claimed:
+                paid = history.is_paid(user.search_id)
                 if user.user_id in eligible:
-                    await self._queue.requeue(user)
+                    await self._put_back(user, now)
                 else:
                     await self._release(user)
+                    await history.record_now(self._sessions, paid, user.started_at, now, "ended")
                     await self._release_hold(user.user_id, parse_search(user.search_id), now)
             return False
         # The match is committed: releasing the searches must not stop the announcement.
@@ -306,6 +321,21 @@ class Matcher:
             # The match stands; a user who cannot be reached is handled with chat endings.
             logger.warning("could not notify a match", extra=exception_summary(exc))
         return True
+
+    async def _put_back(self, claimed: Claimed, now: datetime) -> None:
+        """Put a claimed search back in the queue. If it can't go back, it was cancelled
+        while the match was being made, or its claim ran out: either way it ends here,
+        and is recorded as such (D-072)."""
+        if await self._queue.requeue(claimed):
+            return
+        cancelled = await self._queue.current(claimed.user_id) == CANCELLED
+        await history.record_now(
+            self._sessions,
+            history.is_paid(claimed.search_id),
+            claimed.started_at,
+            now,
+            "cancelled" if cancelled else "ended",
+        )
 
     async def _release(self, claimed: Claimed) -> None:
         """Release a claimed search. On a Redis failure the claim marker simply expires."""
@@ -362,5 +392,11 @@ class Matcher:
                     await session.rollback()
                     return None, eligible - {user.user_id}, {}
                 charged[user.user_id] = await coins.hold_amount(session, hold_id)
+            # Recorded with the match itself, so a match is counted exactly once; a
+            # failed record is undone on its own and never stops the match.
+            for user in claimed:
+                await history.record_with(
+                    session, history.is_paid(user.search_id), user.started_at, now, "matched"
+                )
             await session.commit()
             return conversation_id, eligible, charged
