@@ -25,13 +25,22 @@ from aiogram.utils.web_app import safe_parse_webapp_init_data
 from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StringConstraints,
+    ValidationError,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.core.logging import exception_summary
-from backend.modules.admin import directory
+from backend.modules.admin import directory, settings
+from backend.modules.admin import service as admin_service
 from backend.modules.admin.models import REASON_MAX_LENGTH
+from backend.modules.admin.settings import SPECS, SettingKey
 from backend.modules.analytics import economy, engagement, growth, moderation, revenue
 from backend.modules.moderation import actions, lookup, review
 from backend.modules.moderation.actions import MODERATION_ROLES
@@ -170,6 +179,34 @@ class ReasonRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: Reason
+
+
+class SettingRequest(BaseModel):
+    """A new value for a setting, the value the admin saw, and an optional reason
+    (saved in the audit log, D-072)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: StrictInt
+    expected: StrictInt
+    reason: (
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=REASON_MAX_LENGTH)]
+        | None
+    ) = None
+
+
+@dataclass(frozen=True)
+class SettingView:
+    key: str
+    group: str
+    label: str
+    unit: str
+    note: str
+    switch: bool  # 0 is off and 1 is on
+    value: int
+    default: int
+    minimum: int
+    maximum: int
 
 
 class ThreadRequest(ReasonRequest):
@@ -507,6 +544,68 @@ def create_router(token: str) -> APIRouter:
         """Stars paid, refunds, and VIP conversion for a period: admins only; audited."""
         admin(member)
         found = await revenue.revenue(session, member.user_id, period, datetime.now(UTC))
+        await session.commit()
+        return found
+
+    @router.get("/settings")
+    async def list_settings(member: Staff, session: Database) -> list[SettingView]:
+        """Every runtime setting, grouped as the panel lists it: admins only (D-072).
+        Settings hold no personal data, so reading them isn't audited."""
+        admin(member)
+        values = await settings.load_values(session)
+        await session.commit()
+        return [
+            SettingView(
+                key=key.value,
+                group=group,
+                label=SPECS[key].label,
+                unit=SPECS[key].unit,
+                note=SPECS[key].note,
+                switch=key in settings.SWITCHES,
+                value=values[key],
+                default=SPECS[key].default,
+                minimum=SPECS[key].minimum,
+                maximum=SPECS[key].maximum,
+            )
+            for group, keys in settings.GROUPS
+            for key in keys
+        ]
+
+    @router.post("/settings/{key}")
+    async def change_setting(
+        key: SettingKey, body: SettingRequest, member: Staff, session: Database
+    ) -> dict[str, int]:
+        """Change a setting through the same rules as the bot (D-035): admins only, in
+        range, locked per key, and audited. Refused with 409 if it changed meanwhile."""
+        admin(member)
+        try:
+            old = await admin_service.change_setting(
+                session,
+                member.user_id,
+                key,
+                body.value,
+                expected=body.expected,
+                reason=body.reason or None,
+            )
+        except admin_service.NotAdminError:
+            await session.rollback()
+            raise Forbidden from None
+        except admin_service.SettingChangedError:
+            await session.rollback()
+            raise Conflict("changed") from None
+        except admin_service.AdminError:
+            await session.rollback()
+            raise Invalid from None
+        await session.commit()
+        return {"old": old, "value": body.value}
+
+    @router.get("/settings/{key}/history")
+    async def setting_history(
+        key: SettingKey, member: Staff, session: Database
+    ) -> list[admin_service.SettingChange]:
+        """The setting's latest changes from the audit log: admins only (D-072)."""
+        admin(member)
+        found = await admin_service.setting_history(session, key)
         await session.commit()
         return found
 
