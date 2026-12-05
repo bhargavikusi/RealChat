@@ -265,7 +265,8 @@ class SettingChange:
     """One change of a setting, from the audit log."""
 
     at: datetime
-    nickname: str | None  # None once the admin's account is deleted
+    nickname: str | None  # None once the account is deleted, or before a nickname is set
+    deleted: bool  # whether the admin's account has since been deleted
     old_value: str | None
     new_value: str | None
     reason: str | None
@@ -281,6 +282,7 @@ async def setting_history(session: AsyncSession, key: SettingKey) -> list[Settin
         select(
             AdminAuditEntry.created_at,
             Profile.nickname,
+            func.coalesce(User.status == "deleted", False),
             AdminAuditEntry.old_value,
             AdminAuditEntry.new_value,
             AdminAuditEntry.reason,

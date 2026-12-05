@@ -222,7 +222,9 @@ async def test_a_deleted_admin_is_unnamed_in_the_history(
         await users.delete_account(session, former, datetime.now(UTC))
         await session.commit()
     history = _get(panel, f"/{KEY.value}/history").json()
-    assert [(item["nickname"], item["new_value"]) for item in history] == [(None, "3")]
+    assert [(item["nickname"], item["deleted"], item["new_value"]) for item in history] == [
+        (None, True, "3")
+    ]
 
 
 async def test_the_history_shows_the_latest_50(
@@ -258,6 +260,22 @@ async def test_the_history_follows_the_order_of_writing(
         await session.commit()
     history = _get(panel, f"/{KEY.value}/history").json()
     assert [item["new_value"] for item in history] == ["4", "3"]
+
+
+async def test_an_admin_without_a_nickname_is_not_shown_as_deleted(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            update(Profile)
+            .where(Profile.user_id == people["admin"])
+            # Still onboarding, before choosing a nickname.
+            .values(nickname=None, onboarding_completed_at=None)
+        )
+        await service.change_setting(session, people["admin"], KEY, 3)
+        await session.commit()
+    history = _get(panel, f"/{KEY.value}/history").json()
+    assert [(item["nickname"], item["deleted"]) for item in history] == [(None, False)]
 
 
 async def test_an_admin_still_onboarding_is_named_in_the_history(

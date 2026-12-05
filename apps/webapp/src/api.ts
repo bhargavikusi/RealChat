@@ -161,8 +161,10 @@ export interface SettingItem {
 /** One change of a setting, from the audit log. */
 export interface SettingChange {
   at: string;
-  /** Null once the admin's account is deleted. */
+  /** Null once the admin's account is deleted, or before they set a nickname. */
   nickname: string | null;
+  /** Whether the admin's account has since been deleted. */
+  deleted: boolean;
   old_value: string | null;
   new_value: string | null;
   reason: string | null;

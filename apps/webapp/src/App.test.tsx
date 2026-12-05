@@ -1249,8 +1249,16 @@ const SETTINGS = [
 ];
 
 const HISTORY = [
-  { at: "2026-12-01T10:00:00Z", nickname: "Admin Ann", old_value: "2", new_value: "5", reason: "Weekend promo" },
-  { at: "2026-11-20T10:00:00Z", nickname: null, old_value: "3", new_value: "2", reason: null },
+  {
+    at: "2026-12-01T10:00:00Z",
+    nickname: "Admin Ann",
+    deleted: false,
+    old_value: "2",
+    new_value: "5",
+    reason: "Weekend promo",
+  },
+  { at: "2026-11-25T10:00:00Z", nickname: null, deleted: false, old_value: "4", new_value: "3", reason: null },
+  { at: "2026-11-20T10:00:00Z", nickname: null, deleted: true, old_value: "3", new_value: "4", reason: null },
 ];
 
 function settingsHandler(role: "moderator" | "admin", change: { status: number; body: unknown } = { status: 200, body: { old: 5, value: 7 } }) {
@@ -1309,7 +1317,9 @@ describe("settings", () => {
     await within(history).findByText(/Weekend promo/);
     expect(within(history).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       `2 coins → 5 coins${when("2026-12-01T10:00:00Z")} · Admin Ann · “Weekend promo”`,
-      `3 coins → 2 coins${when("2026-11-20T10:00:00Z")} · Deleted account`,
+      // An admin who hasn't set a nickname, and one whose account was deleted.
+      `4 coins → 3 coins${when("2026-11-25T10:00:00Z")} · Unnamed admin`,
+      `3 coins → 4 coins${when("2026-11-20T10:00:00Z")} · Deleted account`,
     ]);
 
     const input = screen.getByLabelText(/New value/);

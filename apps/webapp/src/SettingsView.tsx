@@ -273,7 +273,7 @@ export function SettingDetail({ launchData, setting, onSaved, onFailure }: Detai
                   {logged(current, change.old_value)} → {logged(current, change.new_value)}
                 </span>
                 <span className="row-meta">
-                  {when(change.at)} · {change.nickname ?? "Deleted account"}
+                  {when(change.at)} · {change.deleted ? "Deleted account" : (change.nickname ?? "Unnamed admin")}
                   {change.reason && ` · “${change.reason}”`}
                 </span>
               </li>
