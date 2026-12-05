@@ -8,9 +8,10 @@ which can only lower a role to `user` (D-034).
 """
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,7 +31,7 @@ from backend.modules.payments.service import (
     Reversed,
     UnknownPaymentError,
 )
-from backend.modules.users.models import ROLES, User
+from backend.modules.users.models import ROLES, Profile, User
 
 
 class AdminError(Exception):
@@ -46,6 +47,13 @@ class NotAdminError(AdminError):
 
     def __init__(self) -> None:
         super().__init__("Admin settings are not available.")
+
+
+class SettingChangedError(AdminError):
+    """The setting no longer has the value the admin saw: someone changed it meanwhile."""
+
+    def __init__(self) -> None:
+        super().__init__("Someone changed this setting meanwhile. Please check it again.")
 
 
 # --- Roles ---------------------------------------------------------------------------
@@ -195,7 +203,13 @@ def parse_setting_value(key: SettingKey, raw: str) -> int:
 
 
 async def change_setting(
-    session: AsyncSession, actor_user_id: int, key: SettingKey, value: int
+    session: AsyncSession,
+    actor_user_id: int,
+    key: SettingKey,
+    value: int,
+    *,
+    expected: int | None = None,
+    reason: str | None = None,
 ) -> int:
     """Set a runtime setting; returns the previous value. Unchanged values are not logged.
 
@@ -204,6 +218,10 @@ async def change_setting(
     and the write, so a revoked admin's change is refused. A transaction-scoped
     advisory lock per key serialises concurrent changes, so each audit entry records
     the value it actually replaced.
+
+    `expected` is the value the admin saw (the admin panel sends it, D-072): if the
+    setting has changed since, the change is refused rather than overwriting it.
+    `reason` is saved with the audit entry.
     """
     if not SPECS[key].allows(value):
         raise _out_of_range(key)
@@ -218,6 +236,8 @@ async def change_setting(
         raise NotAdminError
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"app_settings:{key}"))))
     old = (await load_values(session))[key]
+    if expected is not None and old != expected:
+        raise SettingChangedError
     if old == value:
         return old
     await session.execute(
@@ -234,9 +254,52 @@ async def change_setting(
             setting_key=key.value,
             old_value=str(old),
             new_value=str(value),
+            reason=reason,
         )
     )
     return old
+
+
+@dataclass(frozen=True)
+class SettingChange:
+    """One change of a setting, from the audit log."""
+
+    at: datetime
+    nickname: str | None  # None once the account is deleted, or before a nickname is set
+    deleted: bool  # whether the admin's account has since been deleted
+    old_value: str | None
+    new_value: str | None
+    reason: str | None
+
+
+# How many of a setting's latest changes its history shows.
+HISTORY_LIMIT = 50
+
+
+async def setting_history(session: AsyncSession, key: SettingKey) -> list[SettingChange]:
+    """The setting's latest changes, newest first, from the bot and the admin panel."""
+    rows = await session.execute(
+        select(
+            AdminAuditEntry.created_at,
+            Profile.nickname,
+            func.coalesce(User.status == "deleted", False),
+            AdminAuditEntry.old_value,
+            AdminAuditEntry.new_value,
+            AdminAuditEntry.reason,
+        )
+        .outerjoin(User, User.id == AdminAuditEntry.actor_user_id)
+        # Named while the account exists: a deleted one keeps an empty profile.
+        .outerjoin(Profile, and_(Profile.user_id == User.id, User.status != "deleted"))
+        .where(
+            AdminAuditEntry.action == "setting_changed",
+            AdminAuditEntry.setting_key == key.value,
+        )
+        # By id, which follows the order of writing: `created_at` is the transaction's
+        # start, before it waited for the setting's lock.
+        .order_by(AdminAuditEntry.id.desc())
+        .limit(HISTORY_LIMIT)
+    )
+    return [SettingChange(*row) for row in rows.all()]
 
 
 # --- Purchases (D-065) ------------------------------------------------------------------

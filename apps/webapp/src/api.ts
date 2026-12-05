@@ -143,6 +143,41 @@ export interface ThreadBody extends ReasonBody {
   ref: number;
 }
 
+/** A runtime setting as the admin panel lists it (D-072). */
+export interface SettingItem {
+  key: string;
+  group: string;
+  label: string;
+  unit: string;
+  note: string;
+  /** 0 is off and 1 is on. */
+  switch: boolean;
+  value: number;
+  default: number;
+  minimum: number;
+  maximum: number;
+}
+
+/** One change of a setting, from the audit log. */
+export interface SettingChange {
+  at: string;
+  /** Null once the admin's account is deleted, or before they set a nickname. */
+  nickname: string | null;
+  /** Whether the admin's account has since been deleted. */
+  deleted: boolean;
+  old_value: string | null;
+  new_value: string | null;
+  reason: string | null;
+}
+
+/** A new value, the value the admin saw (so a change made meanwhile isn't overwritten),
+ * and an optional reason. */
+export interface SettingBody {
+  value: number;
+  expected: number;
+  reason?: string;
+}
+
 /** Why a request failed: "reopen" when the launch data is missing or too old, "denied"
  * when the account may not use the panel, "conflict" when the action no longer applies
  * (with the server's reason in `code`), "notFound", "invalid" when the server refused
@@ -161,7 +196,7 @@ export class ApiError extends Error {
   }
 }
 
-type Body = ActionBody | MediaBody | AccountMediaBody | ReasonBody | ThreadBody;
+type Body = ActionBody | MediaBody | AccountMediaBody | ReasonBody | ThreadBody | SettingBody;
 
 async function request<T>(path: string, launchData: string, body?: Body): Promise<T> {
   let response: Response;

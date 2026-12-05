@@ -193,7 +193,7 @@ An append-only record of administrative changes. Rows are never updated or delet
 | `target_user_id` | bigint, nullable | References `users.id`. The account whose role or coins changed, whose purchase was refunded, or whose payment was recorded. |
 | `setting_key` | varchar(64), nullable | The setting that changed. |
 | `old_value`, `new_value` | varchar(64), nullable | |
-| `reason` | varchar(300), nullable | For `users_listed`, the directory filters used (D-072), cut to 300 characters; it always includes the sort order, so it is never empty. Otherwise why an admin opened an account's stored chats (D-071), with surrounding spaces trimmed: set for `chats_listed`, `chat_opened`, and `media_viewed` from an account lookup. |
+| `reason` | varchar(300), nullable | For `users_listed`, the directory filters used (D-072), cut to 300 characters; it always includes the sort order, so it is never empty. Otherwise why an admin opened an account's stored chats (D-071), with surrounding spaces trimmed: set for `chats_listed`, `chat_opened`, and `media_viewed` from an account lookup. For `setting_changed`, the optional reason an admin gave in the admin panel (D-072), trimmed; NULL from the bot or when none was given. |
 | `created_at` | timestamptz | |
 
 Its retention period is not decided yet; audit records are kept separately from conversation content (requirements §20).

@@ -2,9 +2,10 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 
 import { AccountView } from "./AccountView";
 import { DEFAULT_ANALYTICS, type AnalyticsChoice } from "./analytics";
-import { ApiError, getJson, type Failure, type Me } from "./api";
+import { ApiError, getJson, type Failure, type Me, type SettingItem } from "./api";
 import { Lookup } from "./Lookup";
 import { Queue } from "./Queue";
+import { SettingDetail, SettingsList } from "./SettingsView";
 import { ReportView } from "./ReportView";
 import { DEFAULT_FILTERS, UsersView, type UserFilters } from "./UsersView";
 import { webApp } from "./telegram";
@@ -19,9 +20,11 @@ type Screen =
   | { name: "lookup" }
   | { name: "account"; id: number; back: Screen }
   | { name: "users" }
-  | { name: "analytics" };
+  | { name: "analytics" }
+  | { name: "settings" }
+  | { name: "setting"; setting: SettingItem; back: Screen };
 
-type Tab = "reports" | "lookup" | "users" | "analytics";
+type Tab = "reports" | "lookup" | "users" | "analytics" | "settings";
 
 /** The tab a screen belongs to: a report or account belongs to where it was opened. */
 function tabOf(screen: Screen): Tab {
@@ -29,6 +32,7 @@ function tabOf(screen: Screen): Tab {
   if (screen.name === "lookup") return "lookup";
   if (screen.name === "users") return "users";
   if (screen.name === "analytics") return "analytics";
+  if (screen.name === "settings" || screen.name === "setting") return "settings";
   return "reports";
 }
 
@@ -55,6 +59,7 @@ function startScreen(): Screen {
 function backFrom(screen: Screen): Screen | null {
   if (screen.name === "report") return screen.back;
   if (screen.name === "account") return screen.back;
+  if (screen.name === "setting") return screen.back;
   return null;
 }
 
@@ -67,6 +72,8 @@ export function App() {
   const [userFilters, setUserFilters] = useState<UserFilters>(DEFAULT_FILTERS);
   // And going back from an account to the analytics keeps the dashboard and period.
   const [analytics, setAnalytics] = useState<AnalyticsChoice>(DEFAULT_ANALYTICS);
+  // And going back from a setting keeps the settings search.
+  const [settingsSearch, setSettingsSearch] = useState("");
 
   // Sign-in problems end the session; anything else returns to the reports with a
   // notice. Failures within a screen are shown there, with a way to try again.
@@ -173,6 +180,18 @@ export function App() {
                 Analytics
               </button>
             )}
+            {state.me.role === "admin" && (
+              <button
+                type="button"
+                aria-current={tab === "settings" ? "page" : undefined}
+                onClick={() => {
+                  setNotice(null);
+                  setScreen({ name: "settings" });
+                }}
+              >
+                Settings
+              </button>
+            )}
           </nav>
           {screen.name === "queue" && (
             <Queue
@@ -219,6 +238,29 @@ export function App() {
                 onFailure={fail}
               />
             </Suspense>
+          )}
+          {screen.name === "settings" && state.me.role === "admin" && (
+            <SettingsList
+              launchData={launchData}
+              search={settingsSearch}
+              onSearch={setSettingsSearch}
+              onOpen={(setting) => setScreen({ name: "setting", setting, back: { name: "settings" } })}
+              onFailure={fail}
+            />
+          )}
+          {screen.name === "setting" && state.me.role === "admin" && (
+            <SettingDetail
+              key={screen.setting.key}
+              launchData={launchData}
+              setting={screen.setting}
+              onSaved={(setting) =>
+                // Only while that setting is still open: a late reply never brings it back.
+                setScreen((open) =>
+                  open.name === "setting" && open.setting.key === setting.key ? { ...open, setting } : open,
+                )
+              }
+              onFailure={fail}
+            />
           )}
           {screen.name === "users" && state.me.role === "admin" && (
             <UsersView
