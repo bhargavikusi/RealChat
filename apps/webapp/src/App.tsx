@@ -253,7 +253,12 @@ export function App() {
               key={screen.setting.key}
               launchData={launchData}
               setting={screen.setting}
-              onSaved={(setting) => setScreen({ ...screen, setting })}
+              onSaved={(setting) =>
+                // Only while that setting is still open: a late reply never brings it back.
+                setScreen((open) =>
+                  open.name === "setting" && open.setting.key === setting.key ? { ...open, setting } : open,
+                )
+              }
               onFailure={fail}
             />
           )}

@@ -5,13 +5,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.modules.admin import service
 from backend.modules.admin.models import AdminAuditEntry
 from backend.modules.admin.settings import GROUPS, SPECS, SettingKey, load_values
 from backend.modules.users import service as users
+from backend.modules.users.models import Profile
 from tests.support.db import wait_until_blocked
 from tests.support.moderation import ADMIN, ALICE, MODERATOR, Panel, make_person
 from tests.support.webapp import authorization
@@ -234,3 +235,41 @@ async def test_the_history_shows_the_latest_50(
     history = _get(panel, f"/{KEY.value}/history").json()
     assert len(history) == service.HISTORY_LIMIT == 50
     assert history[0]["new_value"] == "62"
+
+
+async def test_the_history_follows_the_order_of_writing(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    # A change that waited for the setting's lock is written last, although its
+    # transaction (and so its `created_at`) started first.
+    async with session_factory() as session:
+        started = datetime.now(UTC)
+        for old, new, at in (("2", "3", started), ("3", "4", started.replace(year=2000))):
+            session.add(
+                AdminAuditEntry(
+                    actor_user_id=people["admin"],
+                    action="setting_changed",
+                    setting_key=KEY.value,
+                    old_value=old,
+                    new_value=new,
+                    created_at=at,
+                )
+            )
+        await session.commit()
+    history = _get(panel, f"/{KEY.value}/history").json()
+    assert [item["new_value"] for item in history] == ["4", "3"]
+
+
+async def test_an_admin_still_onboarding_is_named_in_the_history(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            update(Profile)
+            .where(Profile.user_id == people["admin"])
+            .values(onboarding_completed_at=None)
+        )
+        await service.change_setting(session, people["admin"], KEY, 3)
+        await session.commit()
+    history = _get(panel, f"/{KEY.value}/history").json()
+    assert [item["nickname"] for item in history] == ["Admin Ann"]

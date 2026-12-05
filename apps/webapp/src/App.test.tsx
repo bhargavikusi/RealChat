@@ -1361,6 +1361,28 @@ describe("settings", () => {
     ).toBeTruthy();
   });
 
+  it("stays where the admin went when a save answers late", async () => {
+    const user = await openSettings();
+    let release: (() => void) | undefined;
+    const respond = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST") await new Promise<void>((resolve) => (release = resolve));
+      return respond ? respond(input, init) : new Response("{}");
+    });
+    await user.click(within(screen.getByRole("region", { name: "Paid features" })).getByRole("button"));
+    const input = await screen.findByLabelText(/New value/);
+    await user.clear(input);
+    await user.type(input, "7");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    // Back to the list before the server answers.
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    await screen.findByLabelText("Search settings");
+    await act(async () => release?.());
+    expect(screen.getByLabelText("Search settings")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "History" })).toBeNull();
+  });
+
   it("switches an on/off setting", async () => {
     const user = await openSettings();
     await user.click(within(screen.getByRole("region", { name: "Coins & rewards" })).getByRole("button"));

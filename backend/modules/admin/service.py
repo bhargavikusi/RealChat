@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.modules.admin.models import AdminAuditEntry, AppSetting
 from backend.modules.admin.settings import SPECS, SettingKey, load_values
 from backend.modules.coins import service as coins
-from backend.modules.moderation.lookup import FINDABLE
 from backend.modules.payments import service as payments
 from backend.modules.payments.models import StarsPayment
 from backend.modules.payments.reconcile import TelegramTransaction
@@ -266,7 +265,7 @@ class SettingChange:
     """One change of a setting, from the audit log."""
 
     at: datetime
-    nickname: str | None  # None once the admin's account can't be found (deleted)
+    nickname: str | None  # None once the admin's account is deleted
     old_value: str | None
     new_value: str | None
     reason: str | None
@@ -287,12 +286,15 @@ async def setting_history(session: AsyncSession, key: SettingKey) -> list[Settin
             AdminAuditEntry.reason,
         )
         .outerjoin(User, User.id == AdminAuditEntry.actor_user_id)
-        .outerjoin(Profile, and_(Profile.user_id == User.id, *FINDABLE))
+        # Named while the account exists: a deleted one keeps an empty profile.
+        .outerjoin(Profile, and_(Profile.user_id == User.id, User.status != "deleted"))
         .where(
             AdminAuditEntry.action == "setting_changed",
             AdminAuditEntry.setting_key == key.value,
         )
-        .order_by(AdminAuditEntry.created_at.desc(), AdminAuditEntry.id.desc())
+        # By id, which follows the order of writing: `created_at` is the transaction's
+        # start, before it waited for the setting's lock.
+        .order_by(AdminAuditEntry.id.desc())
         .limit(HISTORY_LIMIT)
     )
     return [SettingChange(*row) for row in rows.all()]

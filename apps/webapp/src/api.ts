@@ -161,7 +161,7 @@ export interface SettingItem {
 /** One change of a setting, from the audit log. */
 export interface SettingChange {
   at: string;
-  /** Null once the admin's account can't be found (deleted). */
+  /** Null once the admin's account is deleted. */
   nickname: string | null;
   old_value: string | null;
   new_value: string | null;
