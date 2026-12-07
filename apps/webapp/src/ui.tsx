@@ -1,7 +1,7 @@
 // Shared building blocks of the design system (#115): one look for every screen. The
 // styles are classes in styles.css; the content security policy forbids inline styles.
 
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 /** Grey placeholder blocks while a list loads. */
 export function Skeletons({ count = 3, label }: { count?: number; label: string }) {
@@ -89,7 +89,7 @@ export function Tile({
   detail: string;
   onClick: () => void;
 }) {
-  const id = `tile-${label.toLowerCase().replace(/\W+/g, "-")}`;
+  const id = useId();
   return (
     <button type="button" className="tile" aria-label={label} aria-describedby={id} onClick={onClick}>
       <span className="icon-box" aria-hidden="true">

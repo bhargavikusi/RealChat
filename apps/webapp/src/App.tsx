@@ -119,7 +119,9 @@ export function App() {
     if (!back) return;
     const target = backFrom(screen);
     const go = () => {
-      if (target) setScreen(target);
+      if (!target) return;
+      haptic("select");
+      setScreen(target);
     };
     if (target) {
       back.show();
@@ -132,6 +134,7 @@ export function App() {
 
   const tab = tabOf(screen);
 
+  /** Every move the user makes between screens: a light haptic tick, and no old notice. */
   function go(next: Screen) {
     haptic("select");
     setNotice(null);
@@ -202,8 +205,7 @@ export function App() {
               launchData={launchData}
               notice={notice}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "report", id, back: { name: "queue" } });
+                go({ name: "report", id, back: { name: "queue" } });
               }}
               onFailure={fail}
             />
@@ -224,8 +226,7 @@ export function App() {
             <Lookup
               launchData={launchData}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "account", id, back: { name: "lookup" } });
+                go({ name: "account", id, back: { name: "lookup" } });
               }}
               onFailure={fail}
             />
@@ -237,8 +238,7 @@ export function App() {
                 choice={analytics}
                 onChoice={setAnalytics}
                 onOpenAccount={(id) => {
-                  setNotice(null);
-                  setScreen({ name: "account", id, back: { name: "analytics" } });
+                  go({ name: "account", id, back: { name: "analytics" } });
                 }}
                 onFailure={fail}
               />
@@ -250,8 +250,7 @@ export function App() {
               filters={auditFilters}
               onFilters={setAuditFilters}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "account", id, back: { name: "audit" } });
+                go({ name: "account", id, back: { name: "audit" } });
               }}
               onFailure={fail}
             />
@@ -261,7 +260,7 @@ export function App() {
               launchData={launchData}
               search={settingsSearch}
               onSearch={setSettingsSearch}
-              onOpen={(setting) => setScreen({ name: "setting", setting, back: { name: "settings" } })}
+              onOpen={(setting) => go({ name: "setting", setting, back: { name: "settings" } })}
               onFailure={fail}
             />
           )}
@@ -285,8 +284,7 @@ export function App() {
               filters={userFilters}
               onFilters={setUserFilters}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "account", id, back: { name: "users" } });
+                go({ name: "account", id, back: { name: "users" } });
               }}
               onFailure={fail}
             />
@@ -299,8 +297,7 @@ export function App() {
               isAdmin={state.me.role === "admin"}
               notice={notice}
               onOpenReport={(id) => {
-                setNotice(null);
-                setScreen({ name: "report", id, back: screen });
+                go({ name: "report", id, back: screen });
               }}
               onFailure={fail}
             />

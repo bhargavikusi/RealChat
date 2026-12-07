@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import { duration } from "./charts";
-import { age } from "./HomeView";
+import { age, QUEUE_LIMIT } from "./HomeView";
 import { followTheme } from "./telegram";
 import { when } from "./labels";
 import type { QueueItem, Review } from "./api";
@@ -1640,6 +1640,64 @@ describe("the app shell", () => {
         .getAllByRole("button")
         .map((tab) => tab.textContent),
     ).toEqual(["Home", "Reports", "Lookup"]);
+  });
+
+  it("says when there may be more than the queue returns", async () => {
+    serve((path, init) =>
+      path === "/api/moderation/reports" ? { status: 200, body: many(QUEUE_LIMIT) } : defaultHandler(path, init),
+    );
+    render(<App />);
+    const hero = await screen.findByLabelText("Open reports now");
+    expect(hero.textContent).toMatch(/^100\+open reports/);
+    expect(screen.getByRole("button", { name: "See all 100+ reports" })).toBeTruthy();
+  });
+
+  it("keeps wait times current while Home stays open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve((path, init) =>
+        path === "/api/moderation/reports" ? { status: 200, body: many(1) } : defaultHandler(path, init),
+      );
+      render(<App />);
+      const hero = await screen.findByLabelText("Open reports now");
+      expect(hero.textContent).toMatch(/Oldest waiting 1 h/);
+      await act(async () => {
+        vi.advanceTimersByTime(60 * 60_000);
+      });
+      expect(hero.textContent).toMatch(/Oldest waiting 2 h/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ticks on every move between screens", async () => {
+    serve(defaultHandler);
+    const user = userEvent.setup();
+    render(<App />);
+    const tick = vi.mocked(window.Telegram?.WebApp?.HapticFeedback?.selectionChanged ?? vi.fn());
+    await user.click(await screen.findByRole("button", { name: "Reports" }));
+    const afterTab = tick.mock.calls.length;
+    await user.click(await screen.findByRole("button", { name: /Appears under 18/ }));
+    await screen.findByRole("article", { name: "Report 7" });
+    expect(tick.mock.calls.length).toBe(afterTab + 1);
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    expect(tick.mock.calls.length).toBe(afterTab + 2);
+  });
+
+  it("describes each admin tile with its own detail", async () => {
+    serve(analyticsHandler("admin"));
+    render(<App />);
+    const admin = await screen.findByRole("region", { name: "Admin" });
+    const tiles = within(admin).getAllByRole("button");
+    const ids = tiles.map((tile) => tile.getAttribute("aria-describedby"));
+    expect(new Set(ids).size).toBe(tiles.length);
+    expect(tiles.map((tile) => document.getElementById(tile.getAttribute("aria-describedby") ?? "")?.textContent)).toEqual([
+      "Browse and filter accounts",
+      "Growth, moderation, revenue",
+      "Prices, limits, retention",
+      "Every admin action",
+    ]);
   });
 
   it("follows Telegram's light and dark mode", () => {

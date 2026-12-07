@@ -14,6 +14,11 @@ export function age(iso: string, now: number = Date.now()): string {
   return `${Math.floor(hours / 24)} d`;
 }
 
+// The most reports the queue returns (`review.QUEUE_LIMIT` on the server). With that
+// many, there may be more: the count says so. Urgent reports and the oldest come first,
+// so the urgent count and the oldest wait are right either way.
+export const QUEUE_LIMIT = 100;
+
 export type AdminSection = "users" | "analytics" | "settings" | "audit";
 
 export const ADMIN_SECTIONS: { section: AdminSection; label: string; detail: string; icon: typeof Users }[] = [
@@ -37,6 +42,13 @@ export function HomeView({ launchData, me, onOpenReport, onOpenQueue, onOpenSect
   const [items, setItems] = useState<QueueItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Wait times count up while Home stays open.
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -56,6 +68,8 @@ export function HomeView({ launchData, me, onOpenReport, onOpenQueue, onOpenSect
   }, [launchData, onFailure, attempt]);
 
   const urgent = items?.filter((item) => item.urgent).length ?? 0;
+  const full = (items?.length ?? 0) >= QUEUE_LIMIT;
+  const count = full ? `${QUEUE_LIMIT}+` : String(items?.length ?? 0);
   const oldest = items?.reduce<string | null>(
     (found, item) => (found === null || item.created_at < found ? item.created_at : found),
     null,
@@ -77,13 +91,13 @@ export function HomeView({ launchData, me, onOpenReport, onOpenQueue, onOpenSect
         <div className="hero" aria-label="Open reports now">
           <div className="hero-top">
             <div className="hero-figure">
-              <strong>{items.length}</strong>
+              <strong>{count}</strong>
               <span>{items.length === 1 ? "open report" : "open reports"}</span>
             </div>
             {urgent > 0 && <span className="chip danger">{urgent} urgent</span>}
           </div>
           <div className="hero-bottom">
-            <span>{oldest ? `Oldest waiting ${age(oldest)}` : "Nothing waiting"}</span>
+            <span>{oldest ? `Oldest waiting ${age(oldest, now)}` : "Nothing waiting"}</span>
             {items.length > 0 && (
               <button type="button" className="hero-action" onClick={onOpenQueue}>
                 Review now
@@ -110,7 +124,7 @@ export function HomeView({ launchData, me, onOpenReport, onOpenQueue, onOpenSect
                     </>
                   }
                   meta={`${item.kind === "chat" ? "Chat" : "Profile"} · ${item.reported_nickname ?? "Deleted account"}`}
-                  trail={age(item.created_at)}
+                  trail={age(item.created_at, now)}
                   onClick={() => onOpenReport(item.id)}
                 />
               </li>
@@ -119,7 +133,7 @@ export function HomeView({ launchData, me, onOpenReport, onOpenQueue, onOpenSect
         )}
         {items && items.length > 3 && (
           <button type="button" className="link" onClick={onOpenQueue}>
-            See all {items.length} reports
+            See all {count} reports
           </button>
         )}
       </Section>
