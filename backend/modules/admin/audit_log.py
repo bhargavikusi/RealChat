@@ -10,9 +10,9 @@ their account.
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from backend.modules.admin.models import AdminAuditEntry
@@ -105,6 +105,21 @@ class Actor:
     deleted: bool
 
 
+def erased(user: type[User], written: InstrumentedAttribute[datetime]) -> ColumnElement[bool]:
+    """Whether an entry written at `written` names an account that has since been
+    deleted (D-016). Its profile was then replaced by an empty one with a new RealChat
+    ID, so the entry is shown as "Deleted account": never tied to whoever the account
+    is now, even if the person came back. A suspended or banned account keeps its
+    status when deleted, so `deleted_at` is what marks the deletion; it stays set after
+    a return, so an entry written after the return is shown normally."""
+    return func.coalesce(
+        or_(
+            user.status == "deleted", and_(user.deleted_at.is_not(None), written <= user.deleted_at)
+        ),
+        False,
+    )
+
+
 def _day_start(day: date) -> datetime:
     return datetime.combine(day, time(), ZONE)
 
@@ -155,11 +170,11 @@ async def list_entries(session: AsyncSession, actor_user_id: int, filters: Filte
                 actor_profile.nickname,
                 actor_profile.public_id,
                 findable(actor_user, actor_profile),
-                actor_user.status == "deleted",
+                erased(actor_user, AdminAuditEntry.created_at),
                 target_profile.nickname,
                 target_profile.public_id,
                 findable(target_user, target_profile),
-                target_user.status == "deleted",
+                erased(target_user, AdminAuditEntry.created_at),
             )
             .outerjoin(actor_user, actor_user.id == AdminAuditEntry.actor_user_id)
             .outerjoin(actor_profile, actor_profile.user_id == actor_user.id)
@@ -224,7 +239,8 @@ def _person(
         public_id=None if deleted else public_id,
         cli=False,
         deleted=deleted,
-        findable=bool(found),
+        # Never into the account as it is now, for an entry from before its deletion.
+        findable=bool(found) and not deleted,
     )
 
 
@@ -234,24 +250,33 @@ async def _audited(session: AsyncSession, actor_user_id: int, filters: Filters, 
     return page
 
 
-async def actors(session: AsyncSession) -> list[Actor]:
-    """Everyone with entries in the log, by nickname, then the server CLI if it has any."""
-    deleted = func.coalesce(User.status == "deleted", False)
+async def actors(session: AsyncSession, actor_user_id: int) -> list[Actor]:
+    """Everyone with entries in the log, by nickname, then the server CLI if it has any.
+    Reading it is audited, like reading the entries."""
+    # Deleted, and not come back and onboarded since: its profile is the empty one left
+    # by the deletion, with a new RealChat ID that is never shown.
+    deleted = func.coalesce(
+        or_(
+            User.status == "deleted",
+            and_(User.deleted_at.is_not(None), Profile.onboarding_completed_at.is_(None)),
+        ),
+        False,
+    )
     rows = await session.execute(
         select(AdminAuditEntry.actor_user_id, Profile.nickname, Profile.public_id, deleted)
         .outerjoin(User, User.id == AdminAuditEntry.actor_user_id)
-        # Named until deleted: a deleted account keeps an empty profile with a new ID.
-        .outerjoin(Profile, and_(Profile.user_id == User.id, User.status != "deleted"))
+        .outerjoin(Profile, Profile.user_id == User.id)
         .group_by(AdminAuditEntry.actor_user_id, Profile.nickname, Profile.public_id, deleted)
     )
     found = [
         Actor(
             id=user_id,
-            nickname=nickname,
-            public_id=public_id,
+            nickname=None if gone else nickname,
+            public_id=None if gone else public_id,
             cli=user_id is None,
             deleted=bool(gone),
         )
         for user_id, nickname, public_id, gone in rows.all()
     ]
+    session.add(audit(actor_user_id, "audit_viewed", None, "actors"))
     return sorted(found, key=lambda actor: (actor.cli, (actor.nickname or "\uffff").lower()))

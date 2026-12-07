@@ -12,7 +12,7 @@ from backend.modules.admin import service
 from backend.modules.admin.models import AdminAuditEntry
 from backend.modules.admin.settings import GROUPS, SPECS, SettingKey, load_values
 from backend.modules.users import service as users
-from backend.modules.users.models import Profile
+from backend.modules.users.models import Profile, User
 from tests.support.db import wait_until_blocked
 from tests.support.moderation import ADMIN, ALICE, MODERATOR, Panel, make_person
 from tests.support.webapp import authorization
@@ -291,3 +291,21 @@ async def test_an_admin_still_onboarding_is_named_in_the_history(
         await session.commit()
     history = _get(panel, f"/{KEY.value}/history").json()
     assert [item["nickname"] for item in history] == ["Admin Ann"]
+
+
+async def test_an_admin_deleted_while_restricted_is_unnamed_in_the_history(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    former = await make_person(session_factory, 7104, "Banned Admin", "admin")
+    async with session_factory() as session:
+        await service.change_setting(session, former, KEY, 3)
+        await session.commit()
+    async with session_factory() as session:
+        await session.execute(update(User).where(User.id == former).values(status="banned"))
+        await session.commit()
+    async with session_factory() as session:
+        # Deleting keeps the ban; the profile is replaced by an empty one.
+        await users.delete_account(session, former, datetime.now(UTC))
+        await session.commit()
+    history = _get(panel, f"/{KEY.value}/history").json()
+    assert [(item["nickname"], item["deleted"]) for item in history] == [(None, True)]

@@ -1465,9 +1465,11 @@ function auditHandler(role: "moderator" | "admin") {
   return (path: string, init: RequestInit): { status: number; body: unknown } => {
     if (path === "/api/moderation/audit/actors") return { status: 200, body: AUDIT_ACTORS };
     if (path.startsWith("/api/moderation/audit?")) {
-      return path.includes("before=")
-        ? { status: 200, body: { entries: [OLDER_ENTRY], older: null } }
-        : { status: 200, body: { entries: AUDIT_ENTRIES, older: 28 } };
+      if (path.includes("before=")) return { status: 200, body: { entries: [OLDER_ENTRY], older: null } };
+      // Each filter gets its own page, so a stale list would show.
+      if (path.includes("cli=true")) return { status: 200, body: { entries: [AUDIT_ENTRIES[2]], older: null } };
+      if (path.includes("actor=5")) return { status: 200, body: { entries: [AUDIT_ENTRIES[0]], older: null } };
+      return { status: 200, body: { entries: AUDIT_ENTRIES, older: 28 } };
     }
     return lookupHandler(role)(path, init);
   };
@@ -1507,17 +1509,28 @@ describe("audit log", () => {
     expect(screen.getByRole("button", { name: "Audit" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("applies the filters, and keeps them after opening an account", async () => {
+  it("applies the filters, replaces the list, and keeps the filters after opening an account", async () => {
     serve(auditHandler("admin"));
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Audit" }));
-    await screen.findByRole("list", { name: "Entries" });
+    const entries = () =>
+      within(screen.getByRole("list", { name: "Entries" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent);
+    await within(await screen.findByRole("list", { name: "Entries" })).findByText(/banned/);
     expect(
       within(screen.getByLabelText("Who acted"))
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["Anyone", "Admin Ann · aaaaaaa", "Unnamed account", "Deleted account", "Server CLI"]);
+    ).toEqual(["Anyone", "Admin Ann · aaaaaaa", "Unnamed account · bbbbbbb", "Deleted account", "Server CLI"]);
+
+    await user.selectOptions(screen.getByLabelText("Who acted"), "Server CLI");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(calls.at(-1)?.path).toBe("/api/moderation/audit?cli=true"));
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    expect(entries()[0]).toMatch(/^Server CLI changed the role/);
+
     await user.selectOptions(screen.getByLabelText("Who acted"), "Admin Ann · aaaaaaa");
     await user.selectOptions(screen.getByLabelText("Action"), "Ban");
     await user.type(screen.getByLabelText("Acted on (RealChat ID)"), " abcdefg ");
@@ -1525,21 +1538,23 @@ describe("audit log", () => {
     await user.type(screen.getByLabelText("To"), "2026-12-04");
     await user.click(screen.getByLabelText(/Show views too/));
     await user.click(screen.getByRole("button", { name: "Apply" }));
-    await waitFor(() =>
-      expect(calls.at(-1)?.path).toBe(
-        "/api/moderation/audit?actor=5&action=account_banned&target=abcdefg&from_day=2026-12-01&to_day=2026-12-04&views=true",
-      ),
-    );
+    const query =
+      "/api/moderation/audit?actor=5&action=account_banned&target=abcdefg&from_day=2026-12-01&to_day=2026-12-04&views=true";
+    await waitFor(() => expect(calls.at(-1)?.path).toBe(query));
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    expect(entries()[0]).toMatch(/^Admin Ann · aaaaaaa banned Moon Child/);
 
-    await user.selectOptions(screen.getByLabelText("Who acted"), "Server CLI");
-    await user.click(screen.getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(calls.at(-1)?.path).toContain("/api/moderation/audit?cli=true&action="));
-
-    await user.click(within(await screen.findByRole("list", { name: "Entries" })).getByRole("button", { name: /banned/ }));
+    await user.click(within(screen.getByRole("list", { name: "Entries" })).getByRole("button", { name: /banned/ }));
     await screen.findByRole("article", { name: "Account 42" });
     const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
     act(() => back?.());
-    expect((await screen.findByLabelText<HTMLSelectElement>("Who acted")).value).toBe("cli");
-    await waitFor(() => expect(calls.at(-1)?.path).toContain("/api/moderation/audit?cli=true"));
+    // Every filter is as it was, and the same query is loaded again.
+    expect((await screen.findByLabelText<HTMLSelectElement>("Who acted")).value).toBe("5");
+    expect(screen.getByLabelText<HTMLSelectElement>("Action").value).toBe("account_banned");
+    expect(screen.getByLabelText<HTMLInputElement>("Acted on (RealChat ID)").value).toBe(" abcdefg ");
+    expect(screen.getByLabelText<HTMLInputElement>("From").value).toBe("2026-12-01");
+    expect(screen.getByLabelText<HTMLInputElement>("To").value).toBe("2026-12-04");
+    expect(screen.getByLabelText<HTMLInputElement>(/Show views too/).checked).toBe(true);
+    await waitFor(() => expect(calls.filter((call) => call.path === query)).toHaveLength(2));
   });
 });

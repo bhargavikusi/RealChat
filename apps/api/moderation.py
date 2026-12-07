@@ -591,9 +591,10 @@ def create_router(token: str) -> APIRouter:
 
     @router.get("/audit/actors")
     async def audit_actors(member: Staff, session: Database) -> list[audit_log.Actor]:
-        """Everyone with entries in the audit log, for its "who acted" filter."""
+        """Everyone with entries in the audit log, for its "who acted" filter: admins
+        only; audited, as reading the log is."""
         admin(member)
-        found = await audit_log.actors(session)
+        found = await audit_log.actors(session, member.user_id)
         await session.commit()
         return found
 

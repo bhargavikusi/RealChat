@@ -78,8 +78,9 @@ export function auditQuery(filters: AuditFilters, before: number | null): string
 function person(found: AuditPerson): string {
   if (found.cli) return "Server CLI";
   if (found.deleted) return "Deleted account";
-  if (!found.nickname) return "Unnamed account";
-  return found.public_id ? `${found.nickname} · ${found.public_id}` : found.nickname;
+  // A live account without a nickname keeps its RealChat ID, so two can be told apart.
+  const name = found.nickname ?? "Unnamed account";
+  return found.public_id ? `${name} · ${found.public_id}` : name;
 }
 
 function rule(value: string | null): string {

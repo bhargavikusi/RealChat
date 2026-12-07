@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.modules.admin.audit_log import PAGE_SIZE
 from backend.modules.admin.models import AdminAuditEntry
 from backend.modules.users import service as users
-from backend.modules.users.models import Profile
+from backend.modules.users.models import Profile, User
 from tests.support.moderation import ADMIN, ALICE, BOB, CAROL, MODERATOR, Panel
 from tests.support.webapp import authorization
 
@@ -328,3 +328,134 @@ async def test_an_admin_still_onboarding_is_named_not_deleted(
     actor = _get(panel).json()["entries"][0]["actor"]
     # Named, but lookup can't open an account that hasn't finished onboarding.
     assert (actor["nickname"], actor["deleted"], actor["findable"]) == ("Admin Ann", False, False)
+
+
+async def _delete(sessions: Sessions, user_id: int, at: datetime) -> None:
+    async with sessions() as session:
+        await users.delete_account(session, user_id, at)
+        await session.commit()
+
+
+async def _come_back(sessions: Sessions, user_id: int, nickname: str) -> None:
+    """The person returns and onboards again: a new profile, under a new RealChat ID."""
+    async with sessions() as session:
+        await session.execute(update(User).where(User.id == user_id).values(status="active"))
+        await session.execute(
+            update(Profile)
+            .where(Profile.user_id == user_id)
+            .values(
+                nickname=nickname,
+                age_at_entry=25,
+                age_entered_on=NOW.date(),
+                gender="female",
+                country_code="IN",
+                onboarding_completed_at=NOW + timedelta(hours=1),
+            )
+        )
+        await session.commit()
+
+
+async def test_a_deleted_restricted_account_is_never_named(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    # Bob was banned, then deleted his account: it stays banned (so deleting can't
+    # escape the ban), with an empty profile under a new RealChat ID.
+    bob = people["bob"]
+    await _entry(
+        session_factory,
+        "account_banned",
+        people["admin"],
+        bob,
+        at=NOW - timedelta(days=1),
+        new_value="spam",
+    )
+    async with session_factory() as session:
+        await session.execute(update(User).where(User.id == bob).values(status="banned"))
+        await session.commit()
+    await _delete(session_factory, bob, NOW)
+    response = _get(panel)
+    target = response.json()["entries"][0]["target"]
+    assert (target["nickname"], target["public_id"], target["deleted"], target["findable"]) == (
+        None,
+        None,
+        True,
+        False,
+    )
+    assert await _public_id(session_factory, bob) not in response.text
+
+
+async def test_an_entry_from_before_a_deletion_stays_unnamed_after_a_return(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    bob = people["bob"]
+    await _entry(
+        session_factory,
+        "account_warned",
+        people["admin"],
+        bob,
+        at=NOW - timedelta(days=1),
+        new_value="before",
+    )
+    await _delete(session_factory, bob, NOW)
+    await _come_back(session_factory, bob, "New Bob")
+    await _entry(
+        session_factory,
+        "account_warned",
+        people["admin"],
+        bob,
+        at=NOW + timedelta(hours=2),
+        new_value="after",
+    )
+    entries = _get(panel).json()["entries"]
+    named = {entry["new_value"]: entry["target"] for entry in entries}
+    # The old action is never tied to who the account is now.
+    assert (
+        named["before"]["nickname"],
+        named["before"]["deleted"],
+        named["before"]["findable"],
+    ) == (
+        None,
+        True,
+        False,
+    )
+    assert (named["after"]["nickname"], named["after"]["deleted"], named["after"]["findable"]) == (
+        "New Bob",
+        False,
+        True,
+    )
+
+
+async def test_who_acted_names_a_returned_account_but_not_a_deleted_one(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    moderator, carol = people["moderator"], people["carol"]
+    await _entry(session_factory, "account_warned", moderator, at=NOW - timedelta(days=1))
+    await _entry(session_factory, "account_warned", carol, at=NOW - timedelta(days=1))
+    async with session_factory() as session:
+        await session.execute(update(User).where(User.id == carol).values(status="suspended"))
+        await session.commit()
+    await _delete(session_factory, carol, NOW)  # stays suspended
+    await _delete(session_factory, moderator, NOW)
+    await _come_back(session_factory, moderator, "Back Again")
+    found = {actor["id"]: actor for actor in _get(panel, "/actors").json()}
+    assert (found[carol]["nickname"], found[carol]["public_id"], found[carol]["deleted"]) == (
+        None,
+        None,
+        True,
+    )
+    assert (found[moderator]["nickname"], found[moderator]["deleted"]) == ("Back Again", False)
+
+
+async def test_reading_who_acted_is_audited(
+    panel: Panel, people: dict[str, int], session_factory: Sessions
+) -> None:
+    assert _get(panel, "/actors").status_code == 200
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                select(AdminAuditEntry.actor_user_id, AdminAuditEntry.new_value).where(
+                    AdminAuditEntry.action == "audit_viewed"
+                )
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [(people["admin"], "actors")]
