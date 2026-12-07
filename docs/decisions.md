@@ -899,6 +899,20 @@ Work happens on short-lived issue branches, such as `feature/12-onboarding`, cre
 
 **Why:** Owner request for an admin page to see all users and find groups such as VIPs or the most active, for growth, moderation, revenue, economy, matching, funnel, and engagement analytics, to manage settings in the panel, and to read the audit log there, with least privilege (admins only) and auditing.
 
+### D-073 — The moderation Mini App's design
+
+**Date:** 2026-12-07
+**Decision:** (owner, after comparing a Telegram-native and a brand mockup)
+
+* The Mini App uses RealChat's own look ("clean and very structured"): an indigo accent (#5b4ee8 light, #8f86ff dark), Space Grotesk for headings and figures with Inter for text, soft cards and chips, and its own light and dark palettes, chosen from Telegram's colour scheme (`data-theme`) or the system outside Telegram. Text keeps at least 4.5:1 contrast.
+* Chats keep Telegram's own look (owner choice): a tinted chat area with incoming and outgoing bubbles, sender names, and times.
+* Navigation: a Home screen (open reports, urgent count, oldest waiting, the reports needing attention, and the admin sections) and a floating bottom bar with Home, Reports, Lookup, and More, which lists the admin sections. Moderators see no admin sections and no More.
+* Icons come from Lucide (`lucide-react`, ISC). The fonts are bundled with the app (OFL, `@fontsource`), so the content security policy stays closed (`font-src 'self'`) and nothing is fetched from a third party (owner decision).
+* Telegram-native behaviour: the back button, light haptics on navigation, safe areas, and Telegram's own confirmations. Motion is short and switched off under "reduce motion".
+* Delivered in four steps (owner decision): the design system, shell, and Home; then reports, lookup, and accounts; then users, settings, and the audit log; then analytics.
+
+**Why:** Owner request for a professional, real-app experience for staff, after the features were built plainly first (D-072).
+
 ## Open
 
 Each of these needs the owner's decision. Until then, the behavior stays configurable and is not presented to users as final.
