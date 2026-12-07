@@ -1,53 +1,354 @@
-/* Telegram's theme colours (set by its script as CSS variables), with fallbacks for a
-   browser outside Telegram. No inline styles: the content security policy forbids them. */
+/* The RealChat design system for the moderation Mini App (#115). Light and dark follow
+   Telegram's colour scheme (`data-theme`, set from Telegram), or the system setting
+   outside Telegram. Chats keep Telegram's own look (owner choice). No inline styles:
+   the content security policy forbids them, so everything is a class here. */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f5fb;
+  --surface: #ffffff;
+  --surface-2: #f3f2f8;
+  --line: #ebe9f3;
+  --line-2: #d6d3e3;
+  --text: #15131f;
+  --hint: #5f5b70;
+  --accent: #5b4ee8;
+  --accent-ink: #4438c4;
+  --on-accent: #ffffff;
+  --accent-soft: #ece9fe;
+  --danger: #c8243f;
+  --danger-soft: #fde8ec;
+  --ok: #1d7a46;
+  --ok-soft: #e3f6ea;
+  --warn: #8a5300;
+  --warn-soft: #fff1db;
+  --shadow: 0 1px 2px rgba(21, 19, 31, 0.05);
+  --shadow-strong: 0 10px 28px rgba(21, 19, 31, 0.22);
+  --bar-bg: #15131f;
+  --bar-ink: #b5b1c7;
+  --bar-on-bg: #2c2945;
+  --bar-on-ink: #ffffff;
+  --skeleton: #ebe9f3;
+  /* Telegram's chat look. */
+  --chat-bg: #dfe7d6;
+  --bubble-in: #ffffff;
+  --bubble-out: #e1fec6;
+  --chat-time: #5b6655;
+  --chat-in-name: #c8243f;
+  --chat-out-name: #2a7a3b;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f0e15;
+  --surface: #1a1824;
+  --surface-2: #221f2e;
+  --line: #2a2735;
+  --line-2: #3a3650;
+  --text: #f3f1fa;
+  --hint: #a9a4bd;
+  --accent: #8f86ff;
+  --accent-ink: #c9c4ff;
+  --on-accent: #14121c;
+  --accent-soft: #2a2545;
+  --danger: #ff6b81;
+  --danger-soft: #3a1a22;
+  --ok: #5fd68a;
+  --ok-soft: #173326;
+  --warn: #ffb547;
+  --warn-soft: #3a2a12;
+  --shadow: none;
+  --shadow-strong: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --bar-bg: #1f1d2b;
+  --bar-ink: #a9a4bd;
+  --bar-on-bg: #2a2545;
+  --bar-on-ink: #c9c4ff;
+  --skeleton: #2a2735;
+  --chat-bg: #0f1a24;
+  --bubble-in: #262628;
+  --bubble-out: #2b5278;
+  --chat-time: #c4cdd6;
+  --chat-in-name: #ff8a8a;
+  --chat-out-name: #a8d6ff;
+}
+
+/* Outside Telegram (no `data-theme`), follow the system. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg: #0f0e15;
+    --surface: #1a1824;
+    --surface-2: #221f2e;
+    --line: #2a2735;
+    --line-2: #3a3650;
+    --text: #f3f1fa;
+    --hint: #a9a4bd;
+    --accent: #8f86ff;
+    --accent-ink: #c9c4ff;
+    --on-accent: #14121c;
+    --accent-soft: #2a2545;
+    --danger: #ff6b81;
+    --danger-soft: #3a1a22;
+    --ok: #5fd68a;
+    --ok-soft: #173326;
+    --warn: #ffb547;
+    --warn-soft: #3a2a12;
+    --shadow: none;
+    --shadow-strong: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --bar-bg: #1f1d2b;
+    --bar-ink: #a9a4bd;
+    --bar-on-bg: #2a2545;
+    --bar-on-ink: #c9c4ff;
+    --skeleton: #2a2735;
+    --chat-bg: #0f1a24;
+    --bubble-in: #262628;
+    --bubble-out: #2b5278;
+    --chat-time: #c4cdd6;
+    --chat-in-name: #ff8a8a;
+    --chat-out-name: #a8d6ff;
+  }
+}
+
 :root {
-  color-scheme: light dark;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  background: var(--tg-theme-bg-color, #ffffff);
-  color: var(--tg-theme-text-color, #1a1a1a);
+  --font-text: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Space Grotesk", Inter, system-ui, sans-serif;
+  --radius-s: 10px;
+  --radius-m: 16px;
+  --radius-l: 22px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 28px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 140ms;
+  /* Room for the bottom bar, above the phone's own safe area and Telegram's. */
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-content-safe-area-inset-bottom, 0px));
+  font-family: var(--font-text);
+  font-size: 15px;
+  line-height: 1.45;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
   margin: 0;
+  background: var(--bg);
 }
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* --- Type ---------------------------------------------------------------------------- */
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.3rem;
+  font-weight: 700;
+  margin: 0 0 var(--space-3);
+}
+
+h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin: var(--space-5) 0 var(--space-2);
+}
+
+h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.hint {
+  color: var(--hint);
+}
+
+.eyebrow {
+  color: var(--hint);
+  font-size: 0.87rem;
+  font-weight: 500;
+  margin: 0;
+}
+
+/* --- Shell --------------------------------------------------------------------------- */
 
 .panel {
   max-width: 40rem;
   margin: 0 auto;
-  padding: 1rem;
-}
-
-h1 {
-  font-size: 1.4rem;
-  margin: 0.5rem 0 1rem;
-}
-
-.hint {
-  color: var(--tg-theme-hint-color, #707579);
-}
-
-.notice {
-  padding: 0.75rem 1rem;
-  border-radius: 0.75rem;
-  background: var(--tg-theme-secondary-bg-color, #f1f1f4);
+  padding: var(--space-5) 18px calc(110px + var(--safe-bottom));
 }
 
 .header {
-  margin-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 
-.header h1 {
-  margin-bottom: 0.25rem;
+.header p {
+  margin: 0;
 }
 
-h2 {
+.bottom-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(calc(100% - 36px), 40rem);
+  box-sizing: border-box;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--space-1);
+  padding: 6px;
+  border-radius: var(--radius-l);
+  background: var(--bar-bg);
+  box-shadow: var(--shadow-strong);
+  z-index: 10;
+}
+
+.bottom-bar button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  border: none;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--bar-ink);
+  font-size: 0.73rem;
+  font-weight: 600;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.bottom-bar button[aria-current="page"] {
+  background: var(--bar-on-bg);
+  color: var(--bar-on-ink);
+}
+
+/* --- Surfaces ------------------------------------------------------------------------ */
+
+.card {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.card h3 {
+  margin-top: 0;
+}
+
+.card p {
+  margin: var(--space-1) 0;
+}
+
+.cards {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: 18px;
+  border-radius: var(--radius-l);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.hero-top,
+.hero-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.hero-figure {
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-figure strong {
+  font-family: var(--font-display);
+  font-size: 2.9rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hero-figure span,
+.hero-bottom > span {
+  font-weight: 500;
+}
+
+.hero .chip {
+  background: var(--on-accent);
+}
+
+.hero-action {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--on-accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.section > h2 {
+  margin: 0;
   font-size: 1.15rem;
+  font-weight: 600;
 }
 
-h3 {
-  font-size: 1rem;
-  margin: 1.25rem 0 0.5rem;
-}
+/* --- Rows and tiles ------------------------------------------------------------------ */
 
 .list,
 .messages {
@@ -56,22 +357,31 @@ h3 {
   margin: 0;
 }
 
-.list li {
-  margin-bottom: 0.4rem;
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 .row {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
+  gap: 2px;
   width: 100%;
+  box-sizing: border-box;
+  min-height: 56px;
   text-align: left;
-  padding: 0.75rem;
-  border: none;
-  border-radius: 0.75rem;
-  background: var(--tg-theme-secondary-bg-color, #f1f1f4);
+  padding: var(--space-3) 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  box-shadow: var(--shadow);
   color: inherit;
-  font: inherit;
+  transition: transform var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+
+button.row:active {
+  transform: scale(0.985);
 }
 
 .row-title {
@@ -79,63 +389,396 @@ h3 {
 }
 
 .row-meta {
-  font-size: 0.85rem;
-  color: var(--tg-theme-hint-color, #707579);
+  font-size: 0.87rem;
+  color: var(--hint);
 }
 
-.badge {
-  display: inline-block;
-  margin-right: 0.4rem;
-  padding: 0 0.4rem;
-  border-radius: 0.4rem;
+/* A row with a leading icon and a trailing detail. */
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 64px;
+  padding: var(--space-3) 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  text-align: left;
+  transition: transform var(--fast) var(--ease);
+}
+
+.item:active {
+  transform: scale(0.985);
+}
+
+.item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.item-trail {
+  color: var(--hint);
   font-size: 0.8rem;
+  flex-shrink: 0;
 }
 
-/* Destructive colour as text and outline on the theme's surface, which keeps its
-   contrast in light and dark themes. */
-.urgent {
-  border: 1px solid var(--tg-theme-destructive-text-color, #d14e4e);
-  color: var(--tg-theme-destructive-text-color, #d14e4e);
+.icon-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 
-.cards {
+.icon-box.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.tiles {
   display: grid;
-  gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
-.card {
-  padding: 0.75rem;
-  border-radius: 0.75rem;
-  background: var(--tg-theme-secondary-bg-color, #f1f1f4);
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 96px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  text-align: left;
+  transition: transform var(--fast) var(--ease);
 }
 
-.card h3 {
-  margin-top: 0;
+.tile:active {
+  transform: scale(0.97);
 }
 
-.card p {
-  margin: 0.25rem 0;
+.tile .icon-box {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-s);
 }
+
+.tile-label {
+  font-weight: 600;
+}
+
+.tile-detail {
+  font-size: 0.8rem;
+  color: var(--hint);
+}
+
+/* --- Chips and figures --------------------------------------------------------------- */
+
+.chip,
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: var(--space-1);
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--hint);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chip.accent,
+.badge.accent {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.chip.danger,
+.badge.urgent,
+.chip.urgent {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.chip.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.chip.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.stat,
+.figures li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.stat strong,
+.figures strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.stat span {
+  font-size: 0.8rem;
+  color: var(--hint);
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-2);
+  list-style: none;
+  padding: 0;
+  margin: var(--space-4) 0;
+}
+
+/* --- States -------------------------------------------------------------------------- */
+
+.notice {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+}
+
+.notice[role="alert"] {
+  border-color: var(--danger-soft);
+  background: var(--danger-soft);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-m);
+  color: var(--hint);
+  text-align: center;
+}
+
+.empty strong {
+  color: var(--text);
+}
+
+.skeleton {
+  display: block;
+  height: 64px;
+  border-radius: var(--radius-m);
+  background: var(--skeleton);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton.short {
+  height: 96px;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.screen {
+  animation: enter 180ms var(--ease);
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* --- Buttons and forms --------------------------------------------------------------- */
+
+.link {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.actions {
+  margin-top: var(--space-6);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.buttons button,
+.form button {
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.buttons button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.form .primary,
+.primary {
+  border: none;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.buttons button.danger,
+.form button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.form input,
+.form textarea,
+.form select {
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.form textarea {
+  padding: var(--space-3);
+}
+
+.form input[type="checkbox"],
+.form input[type="radio"] {
+  min-height: auto;
+  accent-color: var(--accent);
+}
+
+details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+/* --- Reports and chats --------------------------------------------------------------- */
 
 .quote {
   font-style: italic;
 }
 
+/* Telegram's own chat look (owner choice). */
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--chat-bg);
+}
+
 .message {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  margin-bottom: 0.6rem;
-  padding: 0.6rem 0.75rem;
-  border-radius: 0.75rem;
-  background: var(--tg-theme-secondary-bg-color, #f1f1f4);
+  gap: 2px;
+  align-self: flex-start;
+  max-width: 82%;
+  padding: 7px 11px;
+  border-radius: 16px 16px 16px 4px;
+  background: var(--bubble-in);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08);
 }
 
-.message.reported {
-  border-left: 0.25rem solid var(--tg-theme-destructive-text-color, #d14e4e);
+.message.reporter,
+.message.partner {
+  align-self: flex-end;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--bubble-out);
+}
+
+.message .row-meta {
+  color: var(--chat-time);
+  font-size: 0.75rem;
+}
+
+.message.reported .kind,
+.message.account .kind {
+  color: var(--chat-in-name);
+}
+
+.message.reporter .kind,
+.message.partner .kind {
+  color: var(--chat-out-name);
 }
 
 .kind {
+  font-size: 0.8rem;
   font-weight: 600;
 }
 
@@ -145,138 +788,49 @@ h3 {
 }
 
 .edited {
-  color: var(--tg-theme-hint-color, #707579);
+  color: var(--chat-time);
+  font-size: 0.8rem;
 }
 
-button {
-  font: inherit;
-}
-
-.link {
-  align-self: flex-start;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--tg-theme-link-color, #2481cc);
-}
-
-.actions {
-  margin-top: 1.5rem;
-}
-
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.buttons button,
-.form button {
-  padding: 0.55rem 0.9rem;
-  border: none;
-  border-radius: 0.6rem;
-  background: var(--tg-theme-secondary-bg-color, #f1f1f4);
-  color: inherit;
-}
-
-.buttons button[aria-pressed="true"] {
-  outline: 2px solid var(--tg-theme-button-color, #2481cc);
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin-top: 0.75rem;
-}
-
-.form label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
-.form select {
-  padding: 0.5rem;
-  font: inherit;
-}
-
-.form .primary {
-  background: var(--tg-theme-button-color, #2481cc);
-  color: var(--tg-theme-button-text-color, #ffffff);
-}
-
-.buttons button.danger,
-.form button.danger {
-  border: 1px solid var(--tg-theme-destructive-text-color, #d14e4e);
-  color: var(--tg-theme-destructive-text-color, #d14e4e);
-}
+/* --- Tables and charts --------------------------------------------------------------- */
 
 .tabs {
   display: flex;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 .tabs button {
   flex: 1;
-  padding: 0.55rem;
-  border: none;
-  border-radius: 0.6rem;
-  background: var(--tg-theme-secondary-bg-color, #f1f1f4);
-  color: inherit;
+  min-height: 40px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-weight: 600;
 }
 
 .tabs button[aria-current="page"] {
-  background: var(--tg-theme-button-color, #2481cc);
-  color: var(--tg-theme-button-text-color, #ffffff);
-}
-
-.form input,
-.form textarea {
-  padding: 0.5rem;
-  font: inherit;
-}
-
-.tabs {
-  flex-wrap: wrap;
-}
-
-.figures {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
-  gap: 0.5rem;
-  list-style: none;
-  padding: 0;
-  margin: 1rem 0;
-}
-
-.figures li {
-  padding: 0.6rem;
-  border-radius: 0.6rem;
-  background: var(--tg-theme-secondary-bg-color, #f1f1f4);
-}
-
-.figures strong {
-  display: block;
-  font-size: 1.3rem;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .chart {
-  margin-top: 1.25rem;
+  margin-top: var(--space-5);
 }
 
 .data {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.85rem;
+  font-size: 0.87rem;
 }
 
 .data th,
 .data td {
-  padding: 0.25rem 0.4rem;
+  padding: 6px var(--space-2);
   text-align: right;
-  border-bottom: 1px solid var(--tg-theme-secondary-bg-color, #f1f1f4);
+  border-bottom: 1px solid var(--line);
 }
 
 .data th[scope="row"],

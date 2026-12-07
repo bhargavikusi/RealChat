@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import { duration } from "./charts";
+import { age, QUEUE_LIMIT } from "./HomeView";
+import { followTheme } from "./telegram";
 import { when } from "./labels";
 import type { QueueItem, Review } from "./api";
 
@@ -133,6 +135,7 @@ beforeEach(() => {
       expand: vi.fn(),
       showConfirm: vi.fn((_message: string, callback: (ok: boolean) => void) => callback(confirmAnswer)),
       BackButton: { show: vi.fn(), hide: vi.fn(), onClick: vi.fn(), offClick: vi.fn() },
+      HapticFeedback: { impactOccurred: vi.fn(), notificationOccurred: vi.fn(), selectionChanged: vi.fn() },
     },
   };
 });
@@ -222,7 +225,11 @@ describe("the queue", () => {
         ? { status: 200, body: [] }
         : { status: 200, body: { role: "admin", nickname: null } },
     );
+    const user = userEvent.setup();
     render(<App />);
+    // Home says so, and so does the queue.
+    expect(await screen.findByText("All clear")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Reports" }));
     expect(await screen.findByText("No open reports.")).toBeTruthy();
   });
 });
@@ -567,7 +574,7 @@ describe("opening from an alert", () => {
     window.history.replaceState(null, "", "/moderation/?report=abc");
     serve(defaultHandler);
     render(<App />);
-    expect(await screen.findByRole("region", { name: "Open reports" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Home" })).toBeTruthy();
   });
 });
 
@@ -974,7 +981,8 @@ describe("analytics", () => {
     await user.click(within(reported).getByRole("button", { name: /Moon Child · abcdefg/ }));
     await screen.findByRole("article", { name: "Account 42" });
     expect(screen.queryByRole("region", { name: "Most-reported accounts" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Analytics" }).getAttribute("aria-current")).toBe("page");
+    // An admin section belongs to More in the bottom bar.
+    expect(screen.getByRole("button", { name: "More" }).getAttribute("aria-current")).toBe("page");
 
     const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
     act(() => back?.());
@@ -1480,14 +1488,14 @@ describe("audit log", () => {
     serve(auditHandler("moderator"));
     render(<App />);
     await screen.findByRole("button", { name: "Lookup" });
-    expect(screen.queryByRole("button", { name: "Audit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Audit log" })).toBeNull();
   });
 
   it("lists entries in words, loads older ones, and opens an account", async () => {
     serve(auditHandler("admin"));
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Audit" }));
+    await user.click(await screen.findByRole("button", { name: "Audit log" }));
     const list = await screen.findByRole("list", { name: "Entries" });
     await within(list).findByText(/banned/);
     expect(calls.some((call) => call.path === "/api/moderation/audit?")).toBe(true);
@@ -1506,14 +1514,14 @@ describe("audit log", () => {
 
     await user.click(within(list).getByRole("button", { name: /banned Moon Child/ }));
     await screen.findByRole("article", { name: "Account 42" });
-    expect(screen.getByRole("button", { name: "Audit" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: "More" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("applies the filters, replaces the list, and keeps the filters after opening an account", async () => {
     serve(auditHandler("admin"));
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Audit" }));
+    await user.click(await screen.findByRole("button", { name: "Audit log" }));
     const entries = () =>
       within(screen.getByRole("list", { name: "Entries" }))
         .getAllByRole("listitem")
@@ -1556,5 +1564,168 @@ describe("audit log", () => {
     expect(screen.getByLabelText<HTMLInputElement>("To").value).toBe("2026-12-04");
     expect(screen.getByLabelText<HTMLInputElement>(/Show views too/).checked).toBe(true);
     await waitFor(() => expect(calls.filter((call) => call.path === query)).toHaveLength(2));
+  });
+});
+
+describe("the app shell", () => {
+  // Made 1, 2, 3… hours (plus a minute) before the test starts, so their ages don't
+  // depend on how long the test takes.
+  const many = (count: number): QueueItem[] => {
+    const start = Date.now();
+    return Array.from({ length: count }, (_, index) => ({
+      ...SPAM_REPORT,
+      id: 100 + index,
+      urgent: index === 0,
+      reported_nickname: `Person ${index}`,
+      created_at: new Date(start - (index + 1) * 3_600_000 - 60_000).toISOString(),
+    }));
+  };
+
+  it("opens on Home with what needs attention", async () => {
+    const five = many(5);
+    serve((path, init) =>
+      path === "/api/moderation/reports" ? { status: 200, body: five } : defaultHandler(path, init),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    const hero = await screen.findByLabelText("Open reports now");
+    expect(hero.textContent).toBe("5open reports1 urgentOldest waiting 5 hReview now");
+    const attention = screen.getByRole("region", { name: "Needs attention" });
+    // The first three, urgent first as the queue lists them, and a way to the rest.
+    expect(within(attention).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(attention).getAllByRole("listitem")[0]?.textContent).toBe(
+      "UrgentSpam or scamProfile · Person 01 h",
+    );
+    await user.click(within(attention).getByRole("button", { name: "See all 5 reports" }));
+    expect(await screen.findByRole("region", { name: "Open reports" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reports" }).getAttribute("aria-current")).toBe("page");
+    expect(window.Telegram?.WebApp?.HapticFeedback?.selectionChanged).toHaveBeenCalled();
+  });
+
+  it("opens a report from Home, and back returns to Home", async () => {
+    serve(defaultHandler);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Appears under 18/ }));
+    await screen.findByRole("article", { name: "Report 7" });
+    expect(screen.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    expect(await screen.findByRole("region", { name: "Home" })).toBeTruthy();
+  });
+
+  it("gives admins the admin sections, on Home and under More", async () => {
+    serve(analyticsHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    const admin = await screen.findByRole("region", { name: "Admin" });
+    expect(within(admin).getAllByRole("button").map((tile) => tile.getAttribute("aria-label"))).toEqual([
+      "Users",
+      "Analytics",
+      "Settings",
+      "Audit log",
+    ]);
+    await user.click(screen.getByRole("button", { name: "More" }));
+    const more = await screen.findByRole("region", { name: "More" });
+    await user.click(within(more).getByRole("button", { name: /^Analytics/ }));
+    expect(await screen.findByRole("region", { name: "Analytics" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "More" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("gives moderators no admin sections", async () => {
+    serve(defaultHandler);
+    render(<App />);
+    await screen.findByRole("region", { name: "Needs attention" });
+    expect(screen.queryByRole("region", { name: "Admin" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    expect(
+      within(screen.getByRole("navigation", { name: "Sections" }))
+        .getAllByRole("button")
+        .map((tab) => tab.textContent),
+    ).toEqual(["Home", "Reports", "Lookup"]);
+  });
+
+  it("says when there may be more than the queue returns", async () => {
+    const full = many(QUEUE_LIMIT);
+    serve((path, init) =>
+      path === "/api/moderation/reports" ? { status: 200, body: full } : defaultHandler(path, init),
+    );
+    render(<App />);
+    const hero = await screen.findByLabelText("Open reports now");
+    expect(hero.textContent).toMatch(/^100\+open reports/);
+    expect(screen.getByRole("button", { name: "See all 100+ reports" })).toBeTruthy();
+  });
+
+  it("keeps wait times current while Home stays open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const one = many(1);
+      serve((path, init) =>
+        path === "/api/moderation/reports" ? { status: 200, body: one } : defaultHandler(path, init),
+      );
+      render(<App />);
+      const hero = await screen.findByLabelText("Open reports now");
+      expect(hero.textContent).toMatch(/Oldest waiting 1 h/);
+      await act(async () => {
+        vi.advanceTimersByTime(60 * 60_000);
+      });
+      expect(hero.textContent).toMatch(/Oldest waiting 2 h/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ticks on every move between screens", async () => {
+    serve(defaultHandler);
+    const user = userEvent.setup();
+    render(<App />);
+    const tick = vi.mocked(window.Telegram?.WebApp?.HapticFeedback?.selectionChanged ?? vi.fn());
+    await user.click(await screen.findByRole("button", { name: "Reports" }));
+    const afterTab = tick.mock.calls.length;
+    await user.click(await screen.findByRole("button", { name: /Appears under 18/ }));
+    await screen.findByRole("article", { name: "Report 7" });
+    expect(tick.mock.calls.length).toBe(afterTab + 1);
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    expect(tick.mock.calls.length).toBe(afterTab + 2);
+  });
+
+  it("describes each admin tile with its own detail", async () => {
+    serve(analyticsHandler("admin"));
+    render(<App />);
+    const admin = await screen.findByRole("region", { name: "Admin" });
+    const tiles = within(admin).getAllByRole("button");
+    const ids = tiles.map((tile) => tile.getAttribute("aria-describedby"));
+    expect(new Set(ids).size).toBe(tiles.length);
+    expect(tiles.map((tile) => document.getElementById(tile.getAttribute("aria-describedby") ?? "")?.textContent)).toEqual([
+      "Browse and filter accounts",
+      "Growth, moderation, revenue",
+      "Prices, limits, retention",
+      "Every admin action",
+    ]);
+  });
+
+  it("follows Telegram's light and dark mode", () => {
+    const listeners: (() => void)[] = [];
+    const app = window.Telegram?.WebApp;
+    if (!app) throw new Error("no Telegram object");
+    app.colorScheme = "dark";
+    app.onEvent = vi.fn((_event: "themeChanged", callback: () => void) => {
+      listeners.push(callback);
+    });
+    followTheme();
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    app.colorScheme = "light";
+    listeners.forEach((listener) => listener());
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("age", () => {
+  it("says how long ago in one short unit", () => {
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    expect(
+      ["2026-12-07T11:48:00Z", "2026-12-07T07:00:00Z", "2026-12-05T11:00:00Z"].map((at) => age(at, now)),
+    ).toEqual(["12 min", "5 h", "2 d"]);
   });
 });

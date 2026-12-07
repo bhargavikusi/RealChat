@@ -1,21 +1,26 @@
+import { Flag, House, Menu, Search, ShieldCheck } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 
 import { AccountView } from "./AccountView";
 import { DEFAULT_ANALYTICS, type AnalyticsChoice } from "./analytics";
 import { AuditView, DEFAULT_AUDIT_FILTERS, type AuditFilters } from "./AuditView";
 import { ApiError, getJson, type Failure, type Me, type SettingItem } from "./api";
+import { ADMIN_SECTIONS, HomeView } from "./HomeView";
 import { Lookup } from "./Lookup";
 import { Queue } from "./Queue";
 import { SettingDetail, SettingsList } from "./SettingsView";
 import { ReportView } from "./ReportView";
 import { DEFAULT_FILTERS, UsersView, type UserFilters } from "./UsersView";
-import { webApp } from "./telegram";
+import { haptic, webApp } from "./telegram";
+import { Item } from "./ui";
 
 // Loaded only when an admin opens Analytics: the charts are most of the app's size.
 const AnalyticsView = lazy(() => import("./AnalyticsView").then((module) => ({ default: module.AnalyticsView })));
 
 type State = { kind: "loading" } | { kind: "signedIn"; me: Me } | { kind: Failure };
 type Screen =
+  | { name: "home" }
+  | { name: "more" }
   | { name: "queue" }
   | { name: "report"; id: number; back: Screen }
   | { name: "lookup" }
@@ -26,18 +31,26 @@ type Screen =
   | { name: "audit" }
   | { name: "setting"; setting: SettingItem; back: Screen };
 
-type Tab = "reports" | "lookup" | "users" | "analytics" | "settings" | "audit";
+type Tab = "home" | "reports" | "lookup" | "more";
 
-/** The tab a screen belongs to: a report or account belongs to where it was opened. */
+/** The bottom-bar tab a screen belongs to: a report or account belongs to where it was
+ * opened, and the admin sections to More. */
 function tabOf(screen: Screen): Tab {
-  if (screen.name === "report" || screen.name === "account") return tabOf(screen.back);
+  if (screen.name === "report" || screen.name === "account" || screen.name === "setting") {
+    return tabOf(screen.back);
+  }
+  if (screen.name === "home") return "home";
   if (screen.name === "lookup") return "lookup";
-  if (screen.name === "users") return "users";
-  if (screen.name === "analytics") return "analytics";
-  if (screen.name === "settings" || screen.name === "setting") return "settings";
-  if (screen.name === "audit") return "audit";
-  return "reports";
+  if (screen.name === "queue") return "reports";
+  return "more";
 }
+
+const TABS: { tab: Tab; label: string; icon: typeof House; screen: Screen; adminOnly?: boolean }[] = [
+  { tab: "home", label: "Home", icon: House, screen: { name: "home" } },
+  { tab: "reports", label: "Reports", icon: Flag, screen: { name: "queue" } },
+  { tab: "lookup", label: "Lookup", icon: Search, screen: { name: "lookup" } },
+  { tab: "more", label: "More", icon: Menu, screen: { name: "more" }, adminOnly: true },
+];
 
 const ROLE_LABELS: Record<Me["role"], string> = { moderator: "Moderator", admin: "Admin" };
 
@@ -52,10 +65,10 @@ const MESSAGES: Record<Failure, string> = {
 };
 
 /** The first screen: the report in `?report=<id>` (an urgent-report alert's button),
- * else the reports queue. */
+ * else Home. */
 function startScreen(): Screen {
   const id = Number(new URLSearchParams(window.location.search).get("report"));
-  return Number.isInteger(id) && id > 0 ? { name: "report", id, back: { name: "queue" } } : { name: "queue" };
+  return Number.isInteger(id) && id > 0 ? { name: "report", id, back: { name: "queue" } } : { name: "home" };
 }
 
 /** Where Telegram's back button goes from a screen, if anywhere. */
@@ -106,7 +119,9 @@ export function App() {
     if (!back) return;
     const target = backFrom(screen);
     const go = () => {
-      if (target) setScreen(target);
+      if (!target) return;
+      haptic("select");
+      setScreen(target);
     };
     if (target) {
       back.show();
@@ -119,19 +134,29 @@ export function App() {
 
   const tab = tabOf(screen);
 
+  /** Every move the user makes between screens: a light haptic tick, and no old notice. */
+  function go(next: Screen) {
+    haptic("select");
+    setNotice(null);
+    setScreen(next);
+  }
+
   return (
     <main className="panel">
       <header className="header">
-        <h1>🛡 Moderation</h1>
-        {/* Announced to screen readers when it changes; failures as alerts. */}
-        <div role="status" aria-live="polite">
-          {state.kind === "loading" && <p className="hint">Signing in…</p>}
-          {state.kind === "signedIn" && (
-            <p className="hint">
-              {state.me.nickname ?? "You"} · {ROLE_LABELS[state.me.role]}
-            </p>
-          )}
+        <div>
+          {/* Announced to screen readers when it changes; failures as alerts. */}
+          <div role="status" aria-live="polite">
+            {state.kind === "loading" && <p className="eyebrow">Signing in…</p>}
+            {state.kind === "signedIn" && (
+              <p className="eyebrow">
+                {state.me.nickname ?? "You"} · {ROLE_LABELS[state.me.role]}
+              </p>
+            )}
+          </div>
+          <h1>Moderation</h1>
         </div>
+        <ShieldCheck className="hint" size={28} aria-hidden="true" />
       </header>
       {state.kind !== "loading" && state.kind !== "signedIn" && (
         <p className="notice" role="alert">
@@ -140,83 +165,47 @@ export function App() {
       )}
       {state.kind === "signedIn" && (
         <>
-          <nav className="tabs" aria-label="Sections">
-            <button
-              type="button"
-              aria-current={tab === "reports" ? "page" : undefined}
-              onClick={() => {
-                setNotice(null);
-                setScreen({ name: "queue" });
-              }}
-            >
-              Reports
-            </button>
-            <button
-              type="button"
-              aria-current={tab === "lookup" ? "page" : undefined}
-              onClick={() => {
-                setNotice(null);
-                setScreen({ name: "lookup" });
-              }}
-            >
-              Lookup
-            </button>
-            {state.me.role === "admin" && (
+          <nav className="bottom-bar" aria-label="Sections">
+            {TABS.filter((item) => !item.adminOnly || state.me.role === "admin").map(({ tab: name, label, icon: Icon, screen: target }) => (
               <button
+                key={name}
                 type="button"
-                aria-current={tab === "users" ? "page" : undefined}
-                onClick={() => {
-                  setNotice(null);
-                  setScreen({ name: "users" });
-                }}
+                aria-current={tab === name ? "page" : undefined}
+                onClick={() => go(target)}
               >
-                Users
+                <Icon size={22} aria-hidden="true" />
+                {label}
               </button>
-            )}
-            {state.me.role === "admin" && (
-              <button
-                type="button"
-                aria-current={tab === "analytics" ? "page" : undefined}
-                onClick={() => {
-                  setNotice(null);
-                  setScreen({ name: "analytics" });
-                }}
-              >
-                Analytics
-              </button>
-            )}
-            {state.me.role === "admin" && (
-              <button
-                type="button"
-                aria-current={tab === "settings" ? "page" : undefined}
-                onClick={() => {
-                  setNotice(null);
-                  setScreen({ name: "settings" });
-                }}
-              >
-                Settings
-              </button>
-            )}
-            {state.me.role === "admin" && (
-              <button
-                type="button"
-                aria-current={tab === "audit" ? "page" : undefined}
-                onClick={() => {
-                  setNotice(null);
-                  setScreen({ name: "audit" });
-                }}
-              >
-                Audit
-              </button>
-            )}
+            ))}
           </nav>
+          {screen.name === "home" && (
+            <HomeView
+              launchData={launchData}
+              me={state.me}
+              onOpenReport={(id) => go({ name: "report", id, back: { name: "home" } })}
+              onOpenQueue={() => go({ name: "queue" })}
+              onOpenSection={(section) => go({ name: section })}
+              onFailure={fail}
+            />
+          )}
+          {screen.name === "more" && state.me.role === "admin" && (
+            <section className="screen" aria-label="More">
+              <h2>Admin</h2>
+              <ul className="list">
+                {ADMIN_SECTIONS.map(({ section, label, detail, icon: Icon }) => (
+                  <li key={section}>
+                    <Item icon={<Icon size={20} />} title={label} meta={detail} onClick={() => go({ name: section })} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {screen.name === "queue" && (
             <Queue
               launchData={launchData}
               notice={notice}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "report", id, back: { name: "queue" } });
+                go({ name: "report", id, back: { name: "queue" } });
               }}
               onFailure={fail}
             />
@@ -227,6 +216,7 @@ export function App() {
               reportId={screen.id}
               onDone={(done) => {
                 setNotice(done);
+                // The queue, where the outcome is shown, unless it came from an account.
                 setScreen(screen.back.name === "account" ? screen.back : { name: "queue" });
               }}
               onFailure={fail}
@@ -236,8 +226,7 @@ export function App() {
             <Lookup
               launchData={launchData}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "account", id, back: { name: "lookup" } });
+                go({ name: "account", id, back: { name: "lookup" } });
               }}
               onFailure={fail}
             />
@@ -249,8 +238,7 @@ export function App() {
                 choice={analytics}
                 onChoice={setAnalytics}
                 onOpenAccount={(id) => {
-                  setNotice(null);
-                  setScreen({ name: "account", id, back: { name: "analytics" } });
+                  go({ name: "account", id, back: { name: "analytics" } });
                 }}
                 onFailure={fail}
               />
@@ -262,8 +250,7 @@ export function App() {
               filters={auditFilters}
               onFilters={setAuditFilters}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "account", id, back: { name: "audit" } });
+                go({ name: "account", id, back: { name: "audit" } });
               }}
               onFailure={fail}
             />
@@ -273,7 +260,7 @@ export function App() {
               launchData={launchData}
               search={settingsSearch}
               onSearch={setSettingsSearch}
-              onOpen={(setting) => setScreen({ name: "setting", setting, back: { name: "settings" } })}
+              onOpen={(setting) => go({ name: "setting", setting, back: { name: "settings" } })}
               onFailure={fail}
             />
           )}
@@ -297,8 +284,7 @@ export function App() {
               filters={userFilters}
               onFilters={setUserFilters}
               onOpen={(id) => {
-                setNotice(null);
-                setScreen({ name: "account", id, back: { name: "users" } });
+                go({ name: "account", id, back: { name: "users" } });
               }}
               onFailure={fail}
             />
@@ -311,8 +297,7 @@ export function App() {
               isAdmin={state.me.role === "admin"}
               notice={notice}
               onOpenReport={(id) => {
-                setNotice(null);
-                setScreen({ name: "report", id, back: screen });
+                go({ name: "report", id, back: screen });
               }}
               onFailure={fail}
             />
