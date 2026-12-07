@@ -178,6 +178,46 @@ export interface SettingBody {
   reason?: string;
 }
 
+/** Someone in the audit log (D-072): never a Telegram id. */
+export interface AuditPerson {
+  /** The internal id, for opening the account view; null for the server CLI. */
+  id: number | null;
+  /** Null once the account is deleted, or before a nickname is chosen. */
+  nickname: string | null;
+  public_id: string | null;
+  /** The server CLI, which has no account. */
+  cli: boolean;
+  deleted: boolean;
+  /** Whether the account view can open it. */
+  findable: boolean;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  action: string;
+  actor: AuditPerson;
+  target: AuditPerson | null;
+  setting_key: string | null;
+  old_value: string | null;
+  new_value: string | null;
+  reason: string | null;
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  /** Pass as `before` to load older entries; null when there are none. */
+  older: number | null;
+}
+
+export interface AuditActor {
+  id: number | null;
+  nickname: string | null;
+  public_id: string | null;
+  cli: boolean;
+  deleted: boolean;
+}
+
 /** Why a request failed: "reopen" when the launch data is missing or too old, "denied"
  * when the account may not use the panel, "conflict" when the action no longer applies
  * (with the server's reason in `code`), "notFound", "invalid" when the server refused

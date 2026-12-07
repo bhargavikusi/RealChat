@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 
 import { AccountView } from "./AccountView";
 import { DEFAULT_ANALYTICS, type AnalyticsChoice } from "./analytics";
+import { AuditView, DEFAULT_AUDIT_FILTERS, type AuditFilters } from "./AuditView";
 import { ApiError, getJson, type Failure, type Me, type SettingItem } from "./api";
 import { Lookup } from "./Lookup";
 import { Queue } from "./Queue";
@@ -22,9 +23,10 @@ type Screen =
   | { name: "users" }
   | { name: "analytics" }
   | { name: "settings" }
+  | { name: "audit" }
   | { name: "setting"; setting: SettingItem; back: Screen };
 
-type Tab = "reports" | "lookup" | "users" | "analytics" | "settings";
+type Tab = "reports" | "lookup" | "users" | "analytics" | "settings" | "audit";
 
 /** The tab a screen belongs to: a report or account belongs to where it was opened. */
 function tabOf(screen: Screen): Tab {
@@ -33,6 +35,7 @@ function tabOf(screen: Screen): Tab {
   if (screen.name === "users") return "users";
   if (screen.name === "analytics") return "analytics";
   if (screen.name === "settings" || screen.name === "setting") return "settings";
+  if (screen.name === "audit") return "audit";
   return "reports";
 }
 
@@ -74,6 +77,8 @@ export function App() {
   const [analytics, setAnalytics] = useState<AnalyticsChoice>(DEFAULT_ANALYTICS);
   // And going back from a setting keeps the settings search.
   const [settingsSearch, setSettingsSearch] = useState("");
+  // And going back from an account opened in the audit log keeps its filters.
+  const [auditFilters, setAuditFilters] = useState<AuditFilters>(DEFAULT_AUDIT_FILTERS);
 
   // Sign-in problems end the session; anything else returns to the reports with a
   // notice. Failures within a screen are shown there, with a way to try again.
@@ -192,6 +197,18 @@ export function App() {
                 Settings
               </button>
             )}
+            {state.me.role === "admin" && (
+              <button
+                type="button"
+                aria-current={tab === "audit" ? "page" : undefined}
+                onClick={() => {
+                  setNotice(null);
+                  setScreen({ name: "audit" });
+                }}
+              >
+                Audit
+              </button>
+            )}
           </nav>
           {screen.name === "queue" && (
             <Queue
@@ -238,6 +255,18 @@ export function App() {
                 onFailure={fail}
               />
             </Suspense>
+          )}
+          {screen.name === "audit" && state.me.role === "admin" && (
+            <AuditView
+              launchData={launchData}
+              filters={auditFilters}
+              onFilters={setAuditFilters}
+              onOpen={(id) => {
+                setNotice(null);
+                setScreen({ name: "account", id, back: { name: "audit" } });
+              }}
+              onFailure={fail}
+            />
           )}
           {screen.name === "settings" && state.me.role === "admin" && (
             <SettingsList

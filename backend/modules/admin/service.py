@@ -15,6 +15,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.modules.admin.audit_log import erased
 from backend.modules.admin.models import AdminAuditEntry, AppSetting
 from backend.modules.admin.settings import SPECS, SettingKey, load_values
 from backend.modules.coins import service as coins
@@ -282,14 +283,20 @@ async def setting_history(session: AsyncSession, key: SettingKey) -> list[Settin
         select(
             AdminAuditEntry.created_at,
             Profile.nickname,
-            func.coalesce(User.status == "deleted", False),
+            erased(User, AdminAuditEntry.created_at),
             AdminAuditEntry.old_value,
             AdminAuditEntry.new_value,
             AdminAuditEntry.reason,
         )
         .outerjoin(User, User.id == AdminAuditEntry.actor_user_id)
-        # Named while the account exists: a deleted one keeps an empty profile.
-        .outerjoin(Profile, and_(Profile.user_id == User.id, User.status != "deleted"))
+        # Named unless the account was deleted after the change (`audit_log.erased`).
+        .outerjoin(
+            Profile,
+            and_(
+                Profile.user_id == User.id,
+                ~erased(User, AdminAuditEntry.created_at),
+            ),
+        )
         .where(
             AdminAuditEntry.action == "setting_changed",
             AdminAuditEntry.setting_key == key.value,

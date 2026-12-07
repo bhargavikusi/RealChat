@@ -37,9 +37,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.core.logging import exception_summary
-from backend.modules.admin import directory, settings
+from backend.modules.admin import audit_log, directory, settings
 from backend.modules.admin import service as admin_service
-from backend.modules.admin.models import REASON_MAX_LENGTH
+from backend.modules.admin.models import AUDIT_ACTIONS, REASON_MAX_LENGTH
 from backend.modules.admin.settings import SPECS, SettingKey
 from backend.modules.analytics import economy, engagement, growth, moderation, revenue
 from backend.modules.moderation import actions, lookup, review
@@ -248,6 +248,37 @@ class UsersQuery(BaseModel):
         values = self.model_dump()
         values["query"] = values["query"] or None
         return directory.Filters(**values)
+
+
+AuditAction = Literal[AUDIT_ACTIONS]  # type: ignore[valid-type]
+
+
+class AuditQuery(BaseModel):
+    """The audit log viewer's filters and position, as query parameters (D-072). Every
+    value is checked here; anything else is refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor: Annotated[int, Field(ge=1)] | None = None
+    cli: bool = False
+    action: AuditAction | None = None
+    target: Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)] | None = None
+    from_day: date | None = None
+    to_day: date | None = None
+    views: bool = False
+    before: Annotated[int, Field(ge=1)] | None = None
+
+    def filters(self) -> audit_log.Filters:
+        return audit_log.Filters(
+            actor_user_id=self.actor,
+            cli=self.cli,
+            action=self.action,
+            target=self.target or None,
+            from_day=self.from_day,
+            to_day=self.to_day,
+            views=self.views,
+            before=self.before,
+        )
 
 
 class MediaRequest(BaseModel):
@@ -544,6 +575,26 @@ def create_router(token: str) -> APIRouter:
         """Stars paid, refunds, and VIP conversion for a period: admins only; audited."""
         admin(member)
         found = await revenue.revenue(session, member.user_id, period, datetime.now(UTC))
+        await session.commit()
+        return found
+
+    @router.get("/audit")
+    async def audit_entries(
+        params: Annotated[AuditQuery, Query()], member: Staff, session: Database
+    ) -> audit_log.Page:
+        """The audit log, newest first, filtered: admins only, read-only, and audited
+        with the filters used (D-072)."""
+        admin(member)
+        page = await audit_log.list_entries(session, member.user_id, params.filters())
+        await session.commit()
+        return page
+
+    @router.get("/audit/actors")
+    async def audit_actors(member: Staff, session: Database) -> list[audit_log.Actor]:
+        """Everyone with entries in the audit log, for its "who acted" filter: admins
+        only; audited, as reading the log is."""
+        admin(member)
+        found = await audit_log.actors(session, member.user_id)
         await session.commit()
         return found
 
