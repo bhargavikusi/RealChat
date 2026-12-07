@@ -1406,3 +1406,140 @@ describe("settings", () => {
     expect(JSON.parse(String(sent?.init.body))).toEqual({ value: 0, expected: 1 });
   });
 });
+
+const AUDIT_PERSON = (nickname: string, id: number, public_id: string) => ({
+  id,
+  nickname,
+  public_id,
+  cli: false,
+  deleted: false,
+  findable: true,
+});
+const CLI = { id: null, nickname: null, public_id: null, cli: true, deleted: false, findable: false };
+const GONE = { id: 77, nickname: null, public_id: null, cli: false, deleted: true, findable: false };
+
+const AUDIT_ENTRIES = [
+  {
+    id: 30,
+    at: "2026-12-04T06:30:00Z",
+    action: "account_banned",
+    actor: AUDIT_PERSON("Admin Ann", 5, "aaaaaaa"),
+    target: AUDIT_PERSON("Moon Child", 42, "abcdefg"),
+    setting_key: null,
+    old_value: "active",
+    new_value: "spam",
+    reason: null,
+  },
+  {
+    id: 29,
+    at: "2026-12-04T06:00:00Z",
+    action: "setting_changed",
+    actor: AUDIT_PERSON("Admin Ann", 5, "aaaaaaa"),
+    target: null,
+    setting_key: "paid_match_coins",
+    old_value: "2",
+    new_value: "5",
+    reason: "Weekend promo",
+  },
+  {
+    id: 28,
+    at: "2026-12-03T06:00:00Z",
+    action: "role_changed",
+    actor: CLI,
+    target: GONE,
+    setting_key: null,
+    old_value: "user",
+    new_value: "moderator",
+    reason: null,
+  },
+];
+const OLDER_ENTRY = { ...AUDIT_ENTRIES[1], id: 12, at: "2026-11-30T06:00:00Z", reason: null };
+const AUDIT_ACTORS = [
+  { id: 5, nickname: "Admin Ann", public_id: "aaaaaaa", cli: false, deleted: false },
+  { id: 6, nickname: null, public_id: "bbbbbbb", cli: false, deleted: false },
+  { id: 77, nickname: null, public_id: null, cli: false, deleted: true },
+  { id: null, nickname: null, public_id: null, cli: true, deleted: false },
+];
+
+function auditHandler(role: "moderator" | "admin") {
+  return (path: string, init: RequestInit): { status: number; body: unknown } => {
+    if (path === "/api/moderation/audit/actors") return { status: 200, body: AUDIT_ACTORS };
+    if (path.startsWith("/api/moderation/audit?")) {
+      return path.includes("before=")
+        ? { status: 200, body: { entries: [OLDER_ENTRY], older: null } }
+        : { status: 200, body: { entries: AUDIT_ENTRIES, older: 28 } };
+    }
+    return lookupHandler(role)(path, init);
+  };
+}
+
+describe("audit log", () => {
+  it("is offered to admins only", async () => {
+    serve(auditHandler("moderator"));
+    render(<App />);
+    await screen.findByRole("button", { name: "Lookup" });
+    expect(screen.queryByRole("button", { name: "Audit" })).toBeNull();
+  });
+
+  it("lists entries in words, loads older ones, and opens an account", async () => {
+    serve(auditHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Audit" }));
+    const list = await screen.findByRole("list", { name: "Entries" });
+    await within(list).findByText(/banned/);
+    expect(calls.some((call) => call.path === "/api/moderation/audit?")).toBe(true);
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      `Admin Ann · aaaaaaa banned Moon Child · abcdefg (Spam, scams, or advertising)${when("2026-12-04T06:30:00Z")}`,
+      `Admin Ann · aaaaaaa changed paid match coins: 2 → 5${when("2026-12-04T06:00:00Z")} · “Weekend promo”`,
+      `Server CLI changed the role of Deleted account: user → moderator${when("2026-12-03T06:00:00Z")}`,
+    ]);
+    // Only an account lookup can find is a button.
+    expect(within(list).getAllByRole("button")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Load older" }));
+    await waitFor(() => expect(calls.at(-1)?.path).toBe("/api/moderation/audit?before=28"));
+    expect(await within(list).findAllByRole("listitem")).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+
+    await user.click(within(list).getByRole("button", { name: /banned Moon Child/ }));
+    await screen.findByRole("article", { name: "Account 42" });
+    expect(screen.getByRole("button", { name: "Audit" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("applies the filters, and keeps them after opening an account", async () => {
+    serve(auditHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Audit" }));
+    await screen.findByRole("list", { name: "Entries" });
+    expect(
+      within(screen.getByLabelText("Who acted"))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Anyone", "Admin Ann · aaaaaaa", "Unnamed account", "Deleted account", "Server CLI"]);
+    await user.selectOptions(screen.getByLabelText("Who acted"), "Admin Ann · aaaaaaa");
+    await user.selectOptions(screen.getByLabelText("Action"), "Ban");
+    await user.type(screen.getByLabelText("Acted on (RealChat ID)"), " abcdefg ");
+    await user.type(screen.getByLabelText("From"), "2026-12-01");
+    await user.type(screen.getByLabelText("To"), "2026-12-04");
+    await user.click(screen.getByLabelText(/Show views too/));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.path).toBe(
+        "/api/moderation/audit?actor=5&action=account_banned&target=abcdefg&from_day=2026-12-01&to_day=2026-12-04&views=true",
+      ),
+    );
+
+    await user.selectOptions(screen.getByLabelText("Who acted"), "Server CLI");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(calls.at(-1)?.path).toContain("/api/moderation/audit?cli=true&action="));
+
+    await user.click(within(await screen.findByRole("list", { name: "Entries" })).getByRole("button", { name: /banned/ }));
+    await screen.findByRole("article", { name: "Account 42" });
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    expect((await screen.findByLabelText<HTMLSelectElement>("Who acted")).value).toBe("cli");
+    await waitFor(() => expect(calls.at(-1)?.path).toContain("/api/moderation/audit?cli=true"));
+  });
+});

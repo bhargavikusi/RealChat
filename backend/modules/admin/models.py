@@ -32,6 +32,8 @@ AUDIT_ACTIONS = (
     "users_listed",
     # An admin opening the analytics dashboard (D-072); `new_value` names the view.
     "analytics_viewed",
+    # An admin reading this log in the admin panel (D-072); the filters go in `reason`.
+    "audit_viewed",
 )
 # The most an admin's typed reason can hold.
 REASON_MAX_LENGTH = 300
