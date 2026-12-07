@@ -54,7 +54,9 @@ export function HomeView({ launchData, me, onOpenReport, onOpenQueue, onOpenSect
     let active = true;
     getJson<QueueItem[]>("/api/moderation/reports", launchData)
       .then((loaded) => {
-        if (active) setItems(loaded);
+        if (!active) return;
+        setNow(Date.now()); // ages from when the reports arrived, not when Home opened
+        setItems(loaded);
       })
       .catch((error: unknown) => {
         if (!active) return;

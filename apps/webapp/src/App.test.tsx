@@ -1568,20 +1568,23 @@ describe("audit log", () => {
 });
 
 describe("the app shell", () => {
-  const many = (count: number): QueueItem[] =>
-    Array.from({ length: count }, (_, index) => ({
+  // Made 1, 2, 3… hours (plus a minute) before the test starts, so their ages don't
+  // depend on how long the test takes.
+  const many = (count: number): QueueItem[] => {
+    const start = Date.now();
+    return Array.from({ length: count }, (_, index) => ({
       ...SPAM_REPORT,
       id: 100 + index,
       urgent: index === 0,
       reported_nickname: `Person ${index}`,
-      created_at: new Date(Date.now() - (index + 1) * 3_600_000).toISOString(),
+      created_at: new Date(start - (index + 1) * 3_600_000 - 60_000).toISOString(),
     }));
+  };
 
   it("opens on Home with what needs attention", async () => {
+    const five = many(5);
     serve((path, init) =>
-      path === "/api/moderation/reports"
-        ? { status: 200, body: many(5) }
-        : defaultHandler(path, init),
+      path === "/api/moderation/reports" ? { status: 200, body: five } : defaultHandler(path, init),
     );
     const user = userEvent.setup();
     render(<App />);
@@ -1643,8 +1646,9 @@ describe("the app shell", () => {
   });
 
   it("says when there may be more than the queue returns", async () => {
+    const full = many(QUEUE_LIMIT);
     serve((path, init) =>
-      path === "/api/moderation/reports" ? { status: 200, body: many(QUEUE_LIMIT) } : defaultHandler(path, init),
+      path === "/api/moderation/reports" ? { status: 200, body: full } : defaultHandler(path, init),
     );
     render(<App />);
     const hero = await screen.findByLabelText("Open reports now");
@@ -1655,8 +1659,9 @@ describe("the app shell", () => {
   it("keeps wait times current while Home stays open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
+      const one = many(1);
       serve((path, init) =>
-        path === "/api/moderation/reports" ? { status: 200, body: many(1) } : defaultHandler(path, init),
+        path === "/api/moderation/reports" ? { status: 200, body: one } : defaultHandler(path, init),
       );
       render(<App />);
       const hero = await screen.findByLabelText("Open reports now");
