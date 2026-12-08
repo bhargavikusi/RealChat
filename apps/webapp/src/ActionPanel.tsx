@@ -100,9 +100,9 @@ export function ActionPanel<K extends ActionKind>({
   }
 
   return (
-    <section className="actions" aria-label="Actions">
-      <h3>Decision</h3>
-      <div className="buttons">
+    <section className="section actions" aria-label="Actions">
+      <h2>Decision</h2>
+      <div className="choices">
         {kinds.map((kind) => ({ kind, label: LABELS[kind] })).map((button) => (
           <button
             key={button.kind}
@@ -161,7 +161,7 @@ export function ActionPanel<K extends ActionKind>({
               </select>
             </label>
           )}
-          <button type="submit" className={kind === "ban" ? "danger" : "primary"} disabled={busy}>
+          <button type="submit" className={kind === "ban" ? "confirm danger" : "confirm"} disabled={busy}>
             {kind === "warn" ? "Send warning" : kind === "suspend" ? "Suspend" : "Ban"}
           </button>
         </form>
@@ -171,6 +171,7 @@ export function ActionPanel<K extends ActionKind>({
           {message}
         </p>
       )}
+      {busy && <p className="hint">Sending…</p>}
     </section>
   );
 }

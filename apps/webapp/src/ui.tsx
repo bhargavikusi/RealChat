@@ -1,7 +1,9 @@
 // Shared building blocks of the design system (#115): one look for every screen. The
 // styles are classes in styles.css; the content security policy forbids inline styles.
 
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode } from "react";
+
+import { haptic } from "./telegram";
 
 /** Grey placeholder blocks while a list loads. */
 export function Skeletons({ count = 3, label }: { count?: number; label: string }) {
@@ -103,5 +105,48 @@ export function Tile({
         </span>
       </span>
     </button>
+  );
+}
+
+/** How long a toast stays before it fades. */
+export const TOAST_MS = 4000;
+
+/** An outcome, shown above the bottom bar for a few seconds, with a haptic: "ok" for
+ * something done, "error" for something that wasn't. */
+export function Toast({
+  message,
+  tone = "ok",
+  onClose,
+}: {
+  message: string | null;
+  tone?: "ok" | "error";
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!message) return;
+    haptic(tone === "ok" ? "success" : "error");
+    const timer = window.setTimeout(onClose, TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [message, tone, onClose]);
+  if (!message) return null;
+  return (
+    <div className={tone === "ok" ? "toast" : "toast error"} role={tone === "ok" ? "status" : "alert"}>
+      {message}
+    </div>
+  );
+}
+
+/** A person's initials in a rounded square, or a mark for a deleted account. */
+export function Avatar({ name }: { name: string | null }) {
+  const initials = (name ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase())
+    .join("");
+  return (
+    <span className="avatar" aria-hidden="true">
+      {initials || "—"}
+    </span>
   );
 }

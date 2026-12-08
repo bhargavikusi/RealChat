@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import { duration } from "./charts";
+import { TOAST_MS } from "./ui";
 import { age, QUEUE_LIMIT } from "./HomeView";
 import { followTheme } from "./telegram";
 import { when } from "./labels";
@@ -239,12 +240,19 @@ describe("a report", () => {
     serve(defaultHandler);
     await openReport();
     expect(screen.getByText("“Says she is 15”")).toBeTruthy();
-    expect(screen.getByText(/Reports received: 2 \(1 open\)/)).toBeTruthy();
-    expect(screen.getByText(/Warning · Spam, scams, or advertising/)).toBeTruthy();
+    const record = screen.getByRole("region", { name: "Record" });
+    expect(within(within(record).getByRole("list", { name: "Figures" }))
+        .getAllByRole("listitem")
+        .map((stat) => stat.textContent)).toEqual([
+      "1Warnings",
+      "1Suspensions and bans",
+      "2Reports received (1 open)",
+    ]);
+    expect(within(record).getByText(/^Spam, scams, or advertising ·/)).toBeTruthy();
     // A suspension shows when it ends.
     expect(screen.getByText(/Suspension \(3 days, until .*2026/)).toBeTruthy();
     const chat = screen.getByRole("region", { name: "Chat" });
-    expect(within(chat).getByText(/Private mode · view once/)).toBeTruthy();
+    expect(within(chat).getByLabelText("Markers").textContent).toBe("Private modeView once");
     expect(within(chat).getByText("Dice")).toBeTruthy();
     // Only the photo can be sent; the dice has no file.
     expect(within(chat).getAllByRole("button", { name: /View in Telegram/ })).toHaveLength(1);
@@ -464,7 +472,7 @@ describe("account lookup", () => {
 
   it("opens the account; a moderator can't lift a ban", async () => {
     await openAccount("moderator");
-    expect(screen.getByText(/Status: banned/)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Account" })).getByText("Banned")).toBeTruthy();
     const received = screen.getByRole("region", { name: "Reports received" });
     expect(within(received).getByRole("button", { name: /Appears under 18/ })).toBeTruthy();
     // Only admins lift bans, and moderators get no stored chats.
@@ -518,7 +526,7 @@ describe("account lookup", () => {
     const messages = await within(stored).findByRole("list", { name: "Messages" });
     // Labelled from the account's side, not as a report.
     expect(within(messages).queryByText(/Reporter|Reported/)).toBeNull();
-    expect(within(messages).getAllByText(/^(Account|Partner) ·/).length).toBe(2);
+    expect(within(messages).getAllByText(/^(Account|Partner)$/).length).toBe(2);
     expect(bodyOf(calls.find((call) => call.path.endsWith("/threads/open")))).toEqual({
       reason: "Appeal from support",
       kind: "chat",
@@ -1727,5 +1735,71 @@ describe("age", () => {
     expect(
       ["2026-12-07T11:48:00Z", "2026-12-07T07:00:00Z", "2026-12-05T11:00:00Z"].map((at) => age(at, now)),
     ).toEqual(["12 min", "5 h", "2 d"]);
+  });
+});
+
+describe("toasts", () => {
+  it("shows an outcome above the bar, with a success haptic, then fades", async () => {
+    serve(defaultHandler);
+    const user = await openReport();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await user.click(screen.getByRole("button", { name: "Close, no action" }));
+      const shown = await screen.findByText("Report closed with no action.");
+      expect(shown.getAttribute("role")).toBe("status");
+      expect(shown.className).toBe("toast");
+      expect(window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred).toHaveBeenCalledWith("success");
+      await act(async () => {
+        vi.advanceTimersByTime(TOAST_MS);
+      });
+      expect(screen.queryByText("Report closed with no action.")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a failure that leaves a screen as an alert toast", async () => {
+    serve((path, init) =>
+      path === "/api/moderation/reports/7" ? { status: 404, body: { error: "not_found" } } : defaultHandler(path, init),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Appears under 18/ }));
+    const toast = await screen.findByText("That wasn't found.");
+    expect(toast.className).toBe("toast error");
+    expect(toast.getAttribute("role")).toBe("alert");
+    expect(window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred).toHaveBeenCalledWith("error");
+  });
+});
+
+describe("people", () => {
+  it("shows each status as a chip, and a deleted account plainly", async () => {
+    serve((path, init) =>
+      path === "/api/moderation/reports/7"
+        ? {
+            status: 200,
+            body: {
+              ...REVIEW,
+              reported: { ...REVIEW.reported, status: "suspended" },
+              record: {
+                ...REVIEW.record,
+                actions: [
+                  ...REVIEW.record.actions,
+                  { kind: "ban", rule: "threats", days: null, ends_at: null, created_at: "2026-11-20T12:00:00Z" },
+                ],
+              },
+              reporter: { ...REVIEW.reporter, deleted: true, nickname: null, public_id: null, status: "deleted" },
+            },
+          }
+        : defaultHandler(path, init),
+    );
+    await openReport();
+    const reported = screen.getByRole("region", { name: "Reported" });
+    expect(within(reported).getByText("Suspended").className).toBe("chip warn");
+    const reporter = screen.getByRole("region", { name: "Reporter" });
+    expect(within(reporter).getByText("Deleted account")).toBeTruthy();
+    // Suspensions and bans are counted together.
+    const figures = within(screen.getByRole("region", { name: "Record" })).getByRole("list", { name: "Figures" });
+    expect(within(figures).getAllByRole("listitem")[1]?.textContent).toBe("2Suspensions and bans");
   });
 });
