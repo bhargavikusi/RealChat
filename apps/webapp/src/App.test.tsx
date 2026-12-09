@@ -1307,13 +1307,14 @@ describe("settings", () => {
     const user = await openSettings();
     expect(calls.at(-1)?.path).toBe("/api/moderation/settings");
     const paid = screen.getByRole("region", { name: "Paid features" });
+    // The label and its range and note, then the value at the end ("Default" if unchanged).
     expect(within(paid).getByRole("button").textContent).toBe(
-      "Paid chat: price5 coins · 1–1,000 · charged only on a match",
+      "Paid chat: price1–1,000 · charged only on a match 5 coins",
     );
     const matching = screen.getByRole("region", { name: "Matching" });
-    expect(within(matching).getByRole("button").textContent).toBe("Search time limitDefault120 seconds · 30–1,800");
+    expect(within(matching).getByRole("button").textContent).toBe("Search time limit30–1,800Default 120 seconds");
     expect(within(screen.getByRole("region", { name: "Coins & rewards" })).getByRole("button").textContent).toBe(
-      "Daily rewardDefaultOn",
+      "Daily rewardDefault On",
     );
 
     await user.type(screen.getByLabelText("Search settings"), "price");
@@ -1971,5 +1972,102 @@ describe("step 2 review fixes", () => {
     await user.click(screen.getByRole("button", { name: "Search" }));
     const received = await screen.findByRole("region", { name: "Reports received" });
     expect(within(received).getByRole("button").textContent).toMatch(/^Open Appears under 18/);
+  });
+});
+
+describe("step 3 design", () => {
+  it("shows a user's VIP, status, and role as chips, and counts the filters set", async () => {
+    serve((path, init) =>
+      path.startsWith("/api/moderation/users?")
+        ? {
+            status: 200,
+            body: {
+              rows: [{ ...USER_ROW, status: "banned", role: "moderator" }],
+              total: 1,
+              page: 0,
+              page_size: 50,
+            },
+          }
+        : usersHandler(1)(path, init),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Users" }));
+    const row = await screen.findByRole("button", { name: /Moon Child/ });
+    expect(within(row).getByText("VIP").className).toBe("chip accent");
+    expect(within(row).getByText("Banned").className).toBe("chip danger");
+    expect(within(row).getByText("moderator").className).toBe("chip");
+    expect(screen.getByText("1 user").className).toBe("chip accent");
+
+    const filters = screen.getByText("Filters").closest("details");
+    if (!filters) throw new Error("no filters card");
+    expect(within(filters).queryByText(/ on$/)).toBeNull();
+    await user.selectOptions(screen.getByLabelText("VIP"), "true");
+    await user.type(screen.getByLabelText("Country (2-letter code)"), "IN");
+    expect(within(filters).getByText("2 on")).toBeTruthy();
+    // Search and sorting aren't filters.
+    await user.type(screen.getByLabelText("Search by RealChat ID or nickname"), "moon");
+    expect(within(filters).getByText("2 on")).toBeTruthy();
+  });
+
+  it("shows a setting's current value large, with its default and range", async () => {
+    const user = await openSettings();
+    await user.click(within(screen.getByRole("region", { name: "Paid features" })).getByRole("button"));
+    const card = await screen.findByLabelText("Current value");
+    expect(card.textContent).toBe("Now5 coinsDefault 2 coins · from 1 to 1,000 · charged only on a match");
+  });
+
+  it("marks each audit entry's kind with its own icon", async () => {
+    serve(auditHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Audit log" }));
+    const list = await screen.findByRole("list", { name: "Entries" });
+    await within(list).findByText(/banned/);
+    const kinds = within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector(".icon-box")?.className);
+    // A ban, a setting change, and a role change.
+    expect(kinds).toEqual(["icon-box danger", "icon-box change", "icon-box change"]);
+  });
+
+  it("counts the audit filters set, the views switch included", async () => {
+    serve(auditHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Audit log" }));
+    await screen.findByRole("list", { name: "Entries" });
+    const filters = screen.getByText("Filters").closest("details");
+    if (!filters) throw new Error("no filters card");
+    await user.selectOptions(screen.getByLabelText("Action"), "Ban");
+    await user.click(screen.getByLabelText(/Show views too/));
+    expect(within(filters).getByText("2 on")).toBeTruthy();
+  });
+});
+
+describe("step 3 accessibility", () => {
+  it("nests the settings groups under the Settings heading", async () => {
+    await openSettings();
+    const settings = screen.getByRole("region", { name: "Settings" });
+    expect(within(settings).getByRole("heading", { level: 2 }).textContent).toBe("Settings");
+    expect(within(settings).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      "Matching",
+      "Coins & rewards",
+      "Paid features",
+    ]);
+  });
+
+  it("names the current value card, and lets the keyboard reach the On/Off choice", async () => {
+    const user = await openSettings();
+    await user.click(within(screen.getByRole("region", { name: "Paid features" })).getByRole("button"));
+    expect(await screen.findByRole("group", { name: "Current value" })).toBeTruthy();
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    await user.click(within(await screen.findByRole("region", { name: "Coins & rewards" })).getByRole("button"));
+    const on = await screen.findByLabelText("On");
+    on.focus();
+    expect(document.activeElement).toBe(on);
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByLabelText("Off"));
   });
 });

@@ -1,8 +1,10 @@
+import { Search } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ApiError, getJson, postJson, type Failure, type SettingChange, type SettingItem } from "./api";
 import { when } from "./labels";
 import { confirmAction } from "./telegram";
+import { Empty, Failed, Section, Skeletons } from "./ui";
 
 function shown(setting: SettingItem, value: number): string {
   if (setting.switch) return value ? "On" : "Off";
@@ -59,48 +61,53 @@ export function SettingsList({ launchData, search, onSearch, onOpen, onFailure }
     <section aria-label="Settings">
       <h2>Settings</h2>
       <p className="hint">Changes apply within 10 seconds, in the bot too, and are logged.</p>
-      <label className="form">
+      <label htmlFor="settings-search" className="eyebrow">
         Search settings
-        <input type="search" value={search} onChange={(event) => onSearch(event.target.value)} />
       </label>
+      <div className="search">
+        <Search size={18} aria-hidden="true" />
+        <input id="settings-search" type="search" value={search} onChange={(event) => onSearch(event.target.value)} />
+      </div>
       {failed && (
-        <div className="notice" role="alert">
-          <p>The settings couldn't be loaded.</p>
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setFailed(false);
-              setAttempt((count) => count + 1);
-            }}
-          >
-            Try again
-          </button>
-        </div>
+        <Failed
+          message="The settings couldn't be loaded."
+          onRetry={() => {
+            setFailed(false);
+            setAttempt((count) => count + 1);
+          }}
+        />
       )}
-      {!settings && !failed && <p className="hint">Loading…</p>}
-      {settings && groups.length === 0 && <p className="hint">No setting matches “{search.trim()}”.</p>}
+      {!settings && !failed && <Skeletons count={4} label="Loading settings" />}
+      {settings && groups.length === 0 && <Empty title={`No setting matches “${search.trim()}”.`} />}
       {groups.map((group) => (
-        <section key={group} className="chart" aria-label={group}>
-          <h3>{group}</h3>
-          <ul className="list">
+        <Section key={group} title={group} level={3}>
+          <ul className="list card group">
             {matching
               .filter((setting) => setting.group === group)
               .map((setting) => (
                 <li key={setting.key}>
-                  <button type="button" className="row" onClick={() => onOpen(setting)}>
-                    <span className="row-title">{setting.label}</span>
-                    <span className="row-meta">
-                      {setting.value === setting.default && <span className="badge">Default</span>}
+                  <button type="button" className="setting" onClick={() => onOpen(setting)}>
+                    <span className="item-body">
+                      <span className="row-title">{setting.label}</span>
+                      <span className="row-meta">
+                        {[
+                          !setting.switch &&
+                            `${setting.minimum.toLocaleString()}–${setting.maximum.toLocaleString()}`,
+                          setting.note,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    <span className="setting-value">
+                      {setting.value === setting.default && <span className="chip">Default</span>}{" "}
                       {shown(setting, setting.value)}
-                      {!setting.switch && ` · ${setting.minimum.toLocaleString()}–${setting.maximum.toLocaleString()}`}
-                      {setting.note && ` · ${setting.note}`}
                     </span>
                   </button>
                 </li>
               ))}
           </ul>
-        </section>
+        </Section>
       ))}
     </section>
   );
@@ -184,12 +191,21 @@ export function SettingDetail({ launchData, setting, onSaved, onFailure }: Detai
   }
 
   return (
-    <section aria-label={current.label}>
-      <h2>{current.label}</h2>
-      <p className="hint">
-        {current.group} · Now {shown(current, current.value)} · Default {shown(current, current.default)}
-        {current.note && ` · ${current.note}`}
-      </p>
+    <section className="screen" aria-label={current.label}>
+      <div className="title-block">
+        <p className="eyebrow">{current.group}</p>
+        <h2>{current.label}</h2>
+      </div>
+      <div className="card value-card" role="group" aria-label="Current value">
+        <span className="eyebrow">Now</span>
+        <strong>{shown(current, current.value)}</strong>
+        <span className="row-meta">
+          Default {shown(current, current.default)}
+          {!current.switch &&
+            ` · from ${current.minimum.toLocaleString()} to ${current.maximum.toLocaleString()}`}
+          {current.note && ` · ${current.note}`}
+        </span>
+      </div>
       {message && (
         <p className="notice" role={message.alert ? "alert" : "status"}>
           {message.text}
@@ -203,7 +219,7 @@ export function SettingDetail({ launchData, setting, onSaved, onFailure }: Detai
         }}
       >
         {current.switch ? (
-          <fieldset>
+          <fieldset className="segmented">
             <legend>New value</legend>
             {[
               ["1", "On"],
@@ -241,30 +257,24 @@ export function SettingDetail({ launchData, setting, onSaved, onFailure }: Detai
           Reason (optional, saved in the log)
           <input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
         </label>
-        <button type="submit" className="primary" disabled={busy || !inRange}>
+        <span className="confirm-spacer" aria-hidden="true" />
+        <button type="submit" className="confirm" disabled={busy || !inRange}>
           Save
         </button>
       </form>
 
-      <section className="chart" aria-label="History">
-        <h3>History</h3>
+      <Section title="History">
         {historyFailed && (
-          <div className="notice" role="alert">
-            <p>The history couldn't be loaded.</p>
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                setHistoryFailed(false);
-                setHistoryLoad((count) => count + 1);
-              }}
-            >
-              Try again
-            </button>
-          </div>
+          <Failed
+            message="The history couldn't be loaded."
+            onRetry={() => {
+              setHistoryFailed(false);
+              setHistoryLoad((count) => count + 1);
+            }}
+          />
         )}
-        {!history && !historyFailed && <p className="hint">Loading…</p>}
-        {history && history.length === 0 && <p className="hint">Never changed: it has its default value.</p>}
+        {!history && !historyFailed && <Skeletons count={2} label="Loading the history" />}
+        {history && history.length === 0 && <Empty title="Never changed">It has its default value.</Empty>}
         {history && history.length > 0 && (
           <ul className="list">
             {history.map((change, index) => (
@@ -280,7 +290,7 @@ export function SettingDetail({ launchData, setting, onSaved, onFailure }: Detai
             ))}
           </ul>
         )}
-      </section>
+      </Section>
     </section>
   );
 }
