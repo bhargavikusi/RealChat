@@ -865,6 +865,17 @@ details > summary {
   color: var(--on-accent);
 }
 
+.toast.leaving {
+  animation: toast-out 200ms var(--ease) forwards;
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -984,9 +995,14 @@ details > summary {
   background: var(--danger-soft);
 }
 
-.confirm {
-  position: sticky;
+/* `.form button.confirm` outranks the general form button style. */
+.confirm,
+.form button.confirm {
+  position: fixed;
+  left: 50%;
   bottom: calc(86px + var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(calc(100% - 36px), 40rem);
   min-height: 52px;
   border: none;
   border-radius: var(--radius-m);
@@ -995,11 +1011,18 @@ details > summary {
   font-size: 1.05rem;
   font-weight: 600;
   box-shadow: var(--shadow-strong);
+  z-index: 15;
 }
 
-.confirm.danger {
+.confirm.danger,
+.form button.confirm.danger {
   background: var(--danger);
   color: var(--on-accent);
+}
+
+.confirm-spacer {
+  display: block;
+  height: 64px;
 }
 
 /* Media in a chat: a tile that sends it to the moderator's Telegram chat. */

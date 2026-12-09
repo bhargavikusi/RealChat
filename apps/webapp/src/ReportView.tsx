@@ -14,7 +14,7 @@ import {
 } from "./api";
 import { KINDS, REASONS, when } from "./labels";
 import { PersonCard, RecordSection } from "./people";
-import { Empty, Failed, Section, Skeletons, Toast } from "./ui";
+import { Empty, Failed, notice, Section, Skeletons, Toast, type Notice } from "./ui";
 
 interface Props {
   launchData: string;
@@ -68,7 +68,7 @@ export function ReportView({ launchData, reportId, onDone, onFailure }: Props) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [sending, setSending] = useState(false);
-  const [mediaNotice, setMediaNotice] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<Notice | null>(null);
   const clearMediaNotice = useCallback(() => setMediaNotice(null), []);
   // Answers that arrive after leaving this report are ignored.
   const mounted = useRef(true);
@@ -103,16 +103,16 @@ export function ReportView({ launchData, reportId, onDone, onFailure }: Props) {
     try {
       await postJson(`/api/moderation/reports/${reportId}/media`, launchData, body);
       if (mounted.current) {
-        setMediaNotice({ text: "Sent to your Telegram chat. It's queued for deletion after 10 minutes.", tone: "ok" });
+        setMediaNotice(notice("Sent to your Telegram chat. It's queued for deletion after 10 minutes."));
       }
     } catch (error) {
       if (!mounted.current) return;
       if (error instanceof ApiError && (error.failure === "reopen" || error.failure === "denied")) {
         onFailure(error.failure);
       } else if (error instanceof ApiError && error.failure === "telegram") {
-        setMediaNotice({ text: "Telegram couldn't send it. Please try again.", tone: "error" });
+        setMediaNotice(notice("Telegram couldn't send it. Please try again.", "error"));
       } else {
-        setMediaNotice({ text: "That item is no longer available.", tone: "error" });
+        setMediaNotice(notice("That item is no longer available.", "error"));
       }
     } finally {
       if (mounted.current) setSending(false);
@@ -190,7 +190,7 @@ export function ReportView({ launchData, reportId, onDone, onFailure }: Props) {
           </ul>
         </Section>
       )}
-      <Toast message={mediaNotice?.text ?? null} tone={mediaNotice?.tone} onClose={clearMediaNotice} />
+      <Toast notice={mediaNotice} onClose={clearMediaNotice} />
 
       {open && (
         <ActionPanel

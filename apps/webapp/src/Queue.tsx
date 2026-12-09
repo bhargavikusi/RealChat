@@ -2,7 +2,7 @@ import { Flag } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ApiError, getJson, type Failure, type QueueItem } from "./api";
-import { age } from "./HomeView";
+import { age, QUEUE_LIMIT } from "./HomeView";
 import { REASONS, when } from "./labels";
 import { Empty, Failed, Item, Skeletons } from "./ui";
 
@@ -18,7 +18,13 @@ export function Queue({ launchData, onOpen, onFailure }: Props) {
   const [items, setItems] = useState<QueueItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Ages count up while the queue stays open, as on Home.
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true; // a late answer after leaving the queue is ignored
@@ -42,7 +48,10 @@ export function Queue({ launchData, onOpen, onFailure }: Props) {
   return (
     <section className="screen" aria-label="Open reports">
       <h2>
-        Open reports{items && items.length > 0 && <span className="hint"> · {items.length}</span>}
+        Open reports
+        {items && items.length > 0 && (
+          <span className="hint"> · {items.length >= QUEUE_LIMIT ? `${QUEUE_LIMIT}+` : items.length}</span>
+        )}
       </h2>
       {failed && (
         <Failed
@@ -63,7 +72,7 @@ export function Queue({ launchData, onOpen, onFailure }: Props) {
               tone={item.urgent ? "danger" : undefined}
               title={
                 <>
-                  {item.urgent && <span className="chip danger">Urgent</span>}
+                  {item.urgent && <span className="chip danger">Urgent</span>}{" "}
                   {REASONS[item.reason] ?? item.reason}
                 </>
               }

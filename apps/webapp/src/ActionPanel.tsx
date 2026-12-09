@@ -161,6 +161,9 @@ export function ActionPanel<K extends ActionKind>({
               </select>
             </label>
           )}
+          {/* Fixed above the bottom bar while a choice is open, so it stays in reach
+              however long the page; the spacer keeps it from covering the end. */}
+          <span className="confirm-spacer" aria-hidden="true" />
           <button type="submit" className={kind === "ban" ? "confirm danger" : "confirm"} disabled={busy}>
             {kind === "warn" ? "Send warning" : kind === "suspend" ? "Suspend" : "Ban"}
           </button>
@@ -171,7 +174,11 @@ export function ActionPanel<K extends ActionKind>({
           {message}
         </p>
       )}
-      {busy && <p className="hint">Sending…</p>}
+      {busy && (
+        <p className="hint" role="status">
+          Sending…
+        </p>
+      )}
     </section>
   );
 }

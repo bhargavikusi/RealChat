@@ -121,7 +121,7 @@ export function HomeView({ launchData, me, onOpenReport, onOpenQueue, onOpenSect
                   tone={item.urgent ? "danger" : undefined}
                   title={
                     <>
-                      {item.urgent && <span className="chip danger">Urgent</span>}
+                      {item.urgent && <span className="chip danger">Urgent</span>}{" "}
                       {REASONS[item.reason] ?? item.reason}
                     </>
                   }

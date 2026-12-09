@@ -1,7 +1,7 @@
 // Shared building blocks of the design system (#115): one look for every screen. The
 // styles are classes in styles.css; the content security policy forbids inline styles.
 
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { haptic } from "./telegram";
 
@@ -108,30 +108,47 @@ export function Tile({
   );
 }
 
-/** How long a toast stays before it fades. */
+/** How long a toast stays, its fade-out included. */
 export const TOAST_MS = 4000;
+const FADE_MS = 200;
 
-/** An outcome, shown above the bottom bar for a few seconds, with a haptic: "ok" for
- * something done, "error" for something that wasn't. */
-export function Toast({
-  message,
-  tone = "ok",
-  onClose,
-}: {
-  message: string | null;
-  tone?: "ok" | "error";
-  onClose: () => void;
-}) {
+/** An outcome to show as a toast: "ok" for something done, "error" for something that
+ * wasn't. Each has its own id, so the same outcome twice shows (and ticks) twice. */
+export interface Notice {
+  id: number;
+  text: string;
+  tone: "ok" | "error";
+}
+
+let lastNotice = 0;
+
+export function notice(text: string, tone: Notice["tone"] = "ok"): Notice {
+  lastNotice += 1;
+  return { id: lastNotice, text, tone };
+}
+
+/** An outcome, shown above the bottom bar for a few seconds with a haptic, then faded. */
+export function Toast({ notice: shown, onClose }: { notice: Notice | null; onClose: () => void }) {
+  if (!shown) return null;
+  // A new outcome is a new toast: its own timer, haptic, and fade.
+  return <ToastBody key={shown.id} notice={shown} onClose={onClose} />;
+}
+
+function ToastBody({ notice: shown, onClose }: { notice: Notice; onClose: () => void }) {
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
-    if (!message) return;
-    haptic(tone === "ok" ? "success" : "error");
-    const timer = window.setTimeout(onClose, TOAST_MS);
-    return () => window.clearTimeout(timer);
-  }, [message, tone, onClose]);
-  if (!message) return null;
+    haptic(shown.tone === "ok" ? "success" : "error");
+    const fade = window.setTimeout(() => setLeaving(true), TOAST_MS - FADE_MS);
+    const done = window.setTimeout(onClose, TOAST_MS);
+    return () => {
+      window.clearTimeout(fade);
+      window.clearTimeout(done);
+    };
+  }, [shown, onClose]);
+  const classes = ["toast", shown.tone === "error" && "error", leaving && "leaving"].filter(Boolean).join(" ");
   return (
-    <div className={tone === "ok" ? "toast" : "toast error"} role={tone === "ok" ? "status" : "alert"}>
-      {message}
+    <div className={classes} role={shown.tone === "ok" ? "status" : "alert"}>
+      {shown.text}
     </div>
   );
 }

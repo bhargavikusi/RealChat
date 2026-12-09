@@ -5,7 +5,7 @@ import { AdminThreads } from "./AdminThreads";
 import { ApiError, getJson, type Account, type AccountActionKind, type Failure, type ReportSummary } from "./api";
 import { REASONS, when } from "./labels";
 import { PersonCard, RecordSection } from "./people";
-import { Failed, Section, Skeletons, Toast } from "./ui";
+import { Failed, notice, Section, Skeletons, Toast, type Notice } from "./ui";
 
 interface Props {
   launchData: string;
@@ -26,7 +26,7 @@ function Reports({ title, reports, onOpen }: { title: string; reports: ReportSum
             <li key={report.id}>
               <button type="button" className="row" onClick={() => onOpen(report.id)}>
                 <span className="row-title">
-                  {report.status === "open" && <span className="chip accent">Open</span>}
+                  {report.status === "open" && <span className="chip accent">Open</span>}{" "}
                   {REASONS[report.reason] ?? report.reason}
                 </span>
                 <span className="row-meta">
@@ -49,8 +49,8 @@ export function AccountView({ launchData, accountId, isAdmin, onOpenReport, onFa
   const [data, setData] = useState<Account | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
-  const clearNotice = useCallback(() => setNotice(null), []);
+  const [outcome, setOutcome] = useState<Notice | null>(null);
+  const clearOutcome = useCallback(() => setOutcome(null), []);
 
   useEffect(() => {
     let active = true;
@@ -89,7 +89,7 @@ export function AccountView({ launchData, accountId, isAdmin, onOpenReport, onFa
     <article className="screen" aria-label={`Account ${data.id}`}>
       <PersonCard role="Account" person={data.person} />
       {data.suspended_until && <p className="hint">Suspended until {when(data.suspended_until)}</p>}
-      <Toast message={notice} onClose={clearNotice} />
+      <Toast notice={outcome} onClose={clearOutcome} />
 
       <RecordSection record={data.record} />
 
@@ -104,7 +104,7 @@ export function AccountView({ launchData, accountId, isAdmin, onOpenReport, onFa
         closesReport={false}
         nickname={data.person.nickname ?? "this account"}
         onDone={(done) => {
-          setNotice(done);
+          setOutcome(notice(done));
           setAttempt((count) => count + 1); // reload the status and record
         }}
         onFailure={onFailure}
