@@ -144,7 +144,7 @@ export function AnalyticsView({ launchData, choice, onChoice, onOpenAccount, onF
   return (
     <section aria-label="Analytics">
       <h2>Analytics</h2>
-      <div className="buttons" role="group" aria-label="Dashboard">
+      <div className="pills" role="group" aria-label="Dashboard">
         {(Object.entries(SECTIONS) as [Section, string][]).map(([value, text]) => (
           <button
             key={value}
@@ -159,7 +159,7 @@ export function AnalyticsView({ launchData, choice, onChoice, onOpenAccount, onF
           </button>
         ))}
       </div>
-      <label className="form">
+      <label className="form period">
         Period
         <select
           value={period}

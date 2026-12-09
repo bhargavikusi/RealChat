@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import { duration } from "./charts";
+import { COLORS, duration } from "./charts";
 import { TOAST_MS } from "./ui";
 import { age, QUEUE_LIMIT } from "./HomeView";
 import { followTheme } from "./telegram";
@@ -2069,5 +2069,51 @@ describe("step 3 accessibility", () => {
     expect(document.activeElement).toBe(on);
     await user.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(screen.getByLabelText("Off"));
+  });
+});
+
+describe("step 4 design", () => {
+  it("draws charts in the light or dark palette, and redraws when the mode changes", async () => {
+    document.documentElement.dataset.theme = "light";
+    expect(COLORS.primary).toBe("#5b4ee8");
+    serve(analyticsHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Analytics" }));
+    const chart = await screen.findByRole("region", { name: "Active users" });
+    expect(chart.dataset.palette).toBe("light");
+    // Telegram switches to dark while the chart is on screen.
+    act(() => {
+      document.documentElement.dataset.theme = "dark";
+    });
+    await waitFor(() => expect(chart.dataset.palette).toBe("dark"));
+    expect(COLORS.primary).toBe("#8f86ff");
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("keeps one heading outline on every dashboard", async () => {
+    serve(analyticsHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Analytics" }));
+    for (const [dashboard, figures] of [
+      ["Growth", "Now"],
+      ["Moderation", "Now"],
+      ["Revenue", "All time"],
+      ["Economy & matching", "Coins now"],
+      ["Users & engagement", "Funnel"],
+    ] as const) {
+      await user.click(screen.getByRole("button", { name: dashboard }));
+      await screen.findByRole("list", { name: figures });
+      const analytics = screen.getByRole("region", { name: "Analytics" });
+      const levels = within(analytics)
+        .getAllByRole("heading")
+        .map((heading) => Number(heading.tagName.slice(1)));
+      // Analytics alone at the top; then no level skipped on the way down.
+      expect(levels[0]).toBe(2);
+      expect(levels.filter((level) => level === 2)).toHaveLength(1);
+      expect(levels.every((level, index) => index === 0 || level <= (levels[index - 1] ?? 2) + 1)).toBe(true);
+      expect(levels).toContain(4); // the charts
+    }
   });
 });

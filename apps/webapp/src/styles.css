@@ -1225,3 +1225,112 @@ details > summary {
   background: var(--surface-2);
   color: var(--hint);
 }
+
+/* --- Analytics (#115, step 4) --------------------------------------------------------- */
+
+/* The dashboards as pills, scrolling sideways on a narrow phone. */
+.pills {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0 -18px var(--space-3);
+  padding: 2px 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pills::-webkit-scrollbar {
+  display: none;
+}
+
+.pills button {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.pills button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.period {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+
+.period select {
+  flex: 1;
+  border-radius: var(--radius-pill);
+}
+
+/* Figures: a small header (the list's name), then tiles. */
+.figures[aria-label]::before {
+  content: attr(aria-label);
+  grid-column: 1 / -1;
+  color: var(--hint);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.figures li {
+  font-size: 0.87rem;
+  color: var(--hint);
+}
+
+.figures li strong {
+  color: var(--text);
+  font-size: 1.45rem;
+  line-height: 1.15;
+}
+
+/* Every chart and list as a card; a table wider than a phone scrolls sideways in it. */
+.chart {
+  overflow-x: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.chart > h3,
+.chart > h4 {
+  margin: 0 0 var(--space-3);
+  font-size: 1rem;
+}
+
+.chart details {
+  margin-top: var(--space-2);
+}
+
+.chart details > summary {
+  font-size: 0.87rem;
+}
+
+.chart .data {
+  margin-top: var(--space-2);
+}
+
+.data thead th {
+  color: var(--hint);
+  font-weight: 600;
+}
+
+.over-time {
+  margin-top: var(--space-6);
+}
+
+.chart .list .row {
+  box-shadow: none;
+}
