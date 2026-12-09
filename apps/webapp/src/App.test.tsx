@@ -2073,28 +2073,47 @@ describe("step 3 accessibility", () => {
 });
 
 describe("step 4 design", () => {
-  it("draws charts in the light or dark palette", () => {
+  it("draws charts in the light or dark palette, and redraws when the mode changes", async () => {
     document.documentElement.dataset.theme = "light";
     expect(COLORS.primary).toBe("#5b4ee8");
-    document.documentElement.dataset.theme = "dark";
-    expect(COLORS.primary).toBe("#8f86ff");
-    expect(COLORS.grid).toBe("#2a2735");
-    delete document.documentElement.dataset.theme;
-  });
-
-  it("keeps one heading outline: Analytics, then sections, then charts", async () => {
     serve(analyticsHandler("admin"));
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Analytics" }));
-    await screen.findByRole("list", { name: "Now" });
-    const analytics = screen.getByRole("region", { name: "Analytics" });
-    expect(within(analytics).getByRole("heading", { level: 2 }).textContent).toBe("Analytics");
-    expect(within(analytics).getByRole("heading", { level: 3 }).textContent).toBe("Over time");
-    expect(within(analytics).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual([
-      "Sign-ups and finished onboardings",
-      "Active users",
-      "VIP passes bought",
-    ]);
+    const chart = await screen.findByRole("region", { name: "Active users" });
+    expect(chart.dataset.palette).toBe("light");
+    // Telegram switches to dark while the chart is on screen.
+    act(() => {
+      document.documentElement.dataset.theme = "dark";
+    });
+    await waitFor(() => expect(chart.dataset.palette).toBe("dark"));
+    expect(COLORS.primary).toBe("#8f86ff");
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("keeps one heading outline on every dashboard", async () => {
+    serve(analyticsHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Analytics" }));
+    for (const [dashboard, figures] of [
+      ["Growth", "Now"],
+      ["Moderation", "Now"],
+      ["Revenue", "All time"],
+      ["Economy & matching", "Coins now"],
+      ["Users & engagement", "Funnel"],
+    ] as const) {
+      await user.click(screen.getByRole("button", { name: dashboard }));
+      await screen.findByRole("list", { name: figures });
+      const analytics = screen.getByRole("region", { name: "Analytics" });
+      const levels = within(analytics)
+        .getAllByRole("heading")
+        .map((heading) => Number(heading.tagName.slice(1)));
+      // Analytics alone at the top; then no level skipped on the way down.
+      expect(levels[0]).toBe(2);
+      expect(levels.filter((level) => level === 2)).toHaveLength(1);
+      expect(levels.every((level, index) => index === 0 || level <= (levels[index - 1] ?? 2) + 1)).toBe(true);
+      expect(levels).toContain(4); // the charts
+    }
   });
 });

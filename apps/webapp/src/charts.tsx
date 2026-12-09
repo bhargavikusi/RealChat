@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 // Chart colours for light and dark (D-073): the brand indigo first, then hues that
@@ -33,6 +34,35 @@ function isDark(): boolean {
   const theme = document.documentElement.dataset.theme;
   if (theme) return theme === "dark";
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+}
+
+/** Re-render when the mode changes: Telegram's (`data-theme`) or, outside Telegram,
+ * the system's. */
+function subscribeToMode(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+  media?.addEventListener?.("change", onChange);
+  return () => {
+    observer.disconnect();
+    media?.removeEventListener?.("change", onChange);
+  };
+}
+
+/** Whether the page is in dark mode now, updating the component when it changes. */
+export function useDarkMode(): boolean {
+  return useSyncExternalStore(subscribeToMode, isDark);
+}
+
+/** A colour from either palette, as the same colour in the current one; any other
+ * colour as it is. A dashboard picks its series colours when it draws, so a chart
+ * mounted before a mode change still draws in the new mode. */
+function inPalette(color: string, palette: typeof LIGHT): string {
+  for (const source of [LIGHT, DARK]) {
+    const key = (Object.keys(source) as (keyof typeof LIGHT)[]).find((name) => source[name] === color);
+    if (key) return palette[key];
+  }
+  return color;
 }
 
 /** The chart colours for the current mode, read each time a chart draws. */
@@ -104,15 +134,17 @@ export function Chart({
   weekly: boolean;
   bars?: boolean;
 }) {
+  const dark = useDarkMode();
+  const palette = dark ? DARK : LIGHT;
   const rows: Row[] = data.map((bucket) => ({ ...bucket, label: label(bucket.start, weekly) }));
   const axes = (
     <>
-      <CartesianGrid vertical={false} stroke={COLORS.grid} />
+      <CartesianGrid vertical={false} stroke={palette.grid} />
       <XAxis
         dataKey="label"
         fontSize={11}
         minTickGap={16}
-        tick={{ fill: COLORS.axis }}
+        tick={{ fill: palette.axis }}
         axisLine={false}
         tickLine={false}
       />
@@ -120,17 +152,17 @@ export function Chart({
         allowDecimals={false}
         fontSize={11}
         width={40}
-        tick={{ fill: COLORS.axis }}
+        tick={{ fill: palette.axis }}
         axisLine={false}
         tickLine={false}
       />
       <Tooltip
-        cursor={{ fill: COLORS.grid }}
+        cursor={{ fill: palette.grid }}
         contentStyle={{
-          background: COLORS.surface,
-          border: `1px solid ${COLORS.grid}`,
+          background: palette.surface,
+          border: `1px solid ${palette.grid}`,
           borderRadius: 12,
-          color: COLORS.text,
+          color: palette.text,
           fontSize: 12,
         }}
       />
@@ -138,7 +170,7 @@ export function Chart({
     </>
   );
   return (
-    <section className="chart" aria-label={title}>
+    <section className="chart" aria-label={title} data-palette={dark ? "dark" : "light"}>
       <h4>{title}</h4>
       <div aria-hidden="true">
         <ResponsiveContainer width="100%" height={220}>
@@ -150,7 +182,7 @@ export function Chart({
                   key={item.key}
                   dataKey={item.key}
                   name={item.label}
-                  fill={item.color}
+                  fill={inPalette(item.color, palette)}
                   stackId="all"
                   // Rounded only on top of the stack.
                   radius={index === series.length - 1 ? [6, 6, 0, 0] : 0}
@@ -167,7 +199,7 @@ export function Chart({
                   type="monotone"
                   dataKey={item.key}
                   name={item.label}
-                  stroke={item.color}
+                  stroke={inPalette(item.color, palette)}
                   strokeWidth={2.5}
                   dot={false}
                   isAnimationActive={false}

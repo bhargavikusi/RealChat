@@ -1294,8 +1294,9 @@ details > summary {
   line-height: 1.15;
 }
 
-/* Every chart and list as a card. */
+/* Every chart and list as a card; a table wider than a phone scrolls sideways in it. */
 .chart {
+  overflow-x: auto;
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-m);
