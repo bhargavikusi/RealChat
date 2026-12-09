@@ -1,7 +1,10 @@
+import { Search } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ApiError, getJson, type Failure, type UserRow, type UsersPage } from "./api";
 import { when } from "./labels";
+import { StatusChip } from "./people";
+import { Avatar, Empty, Failed, Skeletons } from "./ui";
 
 /** The directory's search, filters, and sorting, as the form holds them (strings, "" for
  * no filter). They become the API's query parameters as they are. */
@@ -74,24 +77,26 @@ interface Props {
 
 function Row({ row, onOpen }: { row: UserRow; onOpen: (id: number) => void }) {
   const about = [row.age, row.gender, row.country_code].filter(Boolean).join(" · ");
-  const badges = [row.vip_until && "VIP", row.status !== "active" && row.status, row.role !== "user" && row.role].filter(Boolean);
   return (
     <li>
-      <button type="button" className="row" onClick={() => onOpen(row.id)}>
-        <span className="row-title">
-          {row.nickname} <span className="hint">· ID {row.public_id}</span>
-          {badges.map((badge) => (
-            <span key={String(badge)} className="badge">
-              {badge}
-            </span>
-          ))}
-        </span>
-        <span className="row-meta">
-          {about && `${about} · `}
-          {row.chats_30d} chats (30 days) · {row.coins} coins · {row.reports_received} reports
-        </span>
-        <span className="row-meta">
-          Last active {when(row.last_active_at)} · joined {when(row.joined_at)}
+      <button type="button" className="item user" onClick={() => onOpen(row.id)}>
+        <Avatar name={row.nickname} />
+        <span className="item-body">
+          <span className="row-title">
+            {row.nickname} <span className="hint">· ID {row.public_id}</span>
+          </span>
+          <span className="chips">
+            {row.vip_until && <span className="chip accent">VIP</span>}
+            {row.status !== "active" && <StatusChip status={row.status} />}
+            {row.role !== "user" && <span className="chip">{row.role}</span>}
+          </span>
+          <span className="row-meta">
+            {about && `${about} · `}
+            {row.chats_30d} chats (30 days) · {row.coins} coins · {row.reports_received} reports
+          </span>
+          <span className="row-meta">
+            Last active {when(row.last_active_at)} · joined {when(row.joined_at)}
+          </span>
         </span>
       </button>
     </li>
@@ -146,6 +151,11 @@ export function UsersView({ launchData, filters, onFilters, onOpen, onFailure }:
     onFilters({ ...next }); // a new object, so the same filters load again too
   }
 
+  // How many filters (beyond the search and sorting) the form has set.
+  const activeFilters = (Object.keys(DEFAULT_FILTERS) as (keyof UserFilters)[]).filter(
+    (name) => !["query", "sort", "descending"].includes(name) && draft[name].trim() !== "",
+  ).length;
+
   const text = (name: keyof UserFilters, label: string, type = "text") => (
     <label>
       {label}
@@ -154,7 +164,7 @@ export function UsersView({ launchData, filters, onFilters, onOpen, onFailure }:
   );
 
   return (
-    <section aria-label="Users">
+    <section className="screen" aria-label="Users">
       <h2>Users</h2>
       <form
         className="form"
@@ -163,12 +173,21 @@ export function UsersView({ launchData, filters, onFilters, onOpen, onFailure }:
           apply(draft);
         }}
       >
-        <label>
-          Search by RealChat ID or nickname
-          <input value={draft.query} maxLength={64} onChange={(event) => set("query", event.target.value)} />
-        </label>
-        <details>
-          <summary>Filters</summary>
+        <label htmlFor="users-query">Search by RealChat ID or nickname</label>
+        <div className="search">
+          <Search size={18} aria-hidden="true" />
+          <input
+            id="users-query"
+            value={draft.query}
+            maxLength={64}
+            onChange={(event) => set("query", event.target.value)}
+          />
+        </div>
+        <details className="card filters">
+          <summary>
+            <span>Filters</span>
+            {activeFilters > 0 && <span className="chip accent">{activeFilters} on</span>}
+          </summary>
           <label>
             VIP
             <select value={draft.vip} onChange={(event) => set("vip", event.target.value as UserFilters["vip"])}>
@@ -215,6 +234,7 @@ export function UsersView({ launchData, filters, onFilters, onOpen, onFailure }:
           {text("max_coins", "Coins to", "number")}
           {text("min_reports", "At least this many reports", "number")}
         </details>
+        <div className="pair">
         <label>
           Sort by
           <select value={draft.sort} onChange={(event) => set("sort", event.target.value as UserFilters["sort"])}>
@@ -235,6 +255,7 @@ export function UsersView({ launchData, filters, onFilters, onOpen, onFailure }:
             <option value="false">Lowest or oldest first</option>
           </select>
         </label>
+        </div>
         <div className="buttons">
           <button type="submit" className="primary">
             Apply
@@ -251,33 +272,30 @@ export function UsersView({ launchData, filters, onFilters, onOpen, onFailure }:
         </div>
       </form>
       {failed && (
-        <div className="notice" role="alert">
-          <p>{failed}</p>
-          {/* The same page again: Load more never skips a page that failed. */}
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setLoading(true);
-              setFailed(null);
-              setAttempt((count) => count + 1);
-            }}
-          >
-            Try again
-          </button>
-        </div>
+        // The same page again: Load more never skips a page that failed.
+        <Failed
+          message={failed}
+          onRetry={() => {
+            setLoading(true);
+            setFailed(null);
+            setAttempt((count) => count + 1);
+          }}
+        />
       )}
       {total !== null && (
-        <p className="hint" role="status">
-          {total} {total === 1 ? "user" : "users"}
+        <p className="result-count" role="status">
+          <span className="chip accent">
+            {total} {total === 1 ? "user" : "users"}
+          </span>
         </p>
       )}
+      {total === 0 && <Empty title="No users match">Try fewer filters.</Empty>}
       <ul className="list">
         {rows.map((row) => (
           <Row key={row.id} row={row} onOpen={onOpen} />
         ))}
       </ul>
-      {loading && <p className="hint">Loading…</p>}
+      {loading && <Skeletons count={rows.length ? 1 : 4} label="Loading users" />}
       {!loading && !failed && total !== null && rows.length < total && (
         <button
           type="button"

@@ -1,7 +1,9 @@
+import { Eye, ShieldAlert, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ApiError, getJson, type AuditActor, type AuditEntry, type AuditPage, type AuditPerson, type Failure } from "./api";
 import { RULES, when } from "./labels";
+import { Empty, Failed, Skeletons } from "./ui";
 
 export interface AuditFilters {
   /** An account id, "cli" for the server CLI, or "" for anyone. */
@@ -59,6 +61,14 @@ const ACTION_GROUPS: [string, [string, string][]][] = [
     ],
   ],
 ];
+// Each action's kind, for its icon: a change, a moderation action, or a view.
+const KIND_OF: Record<string, "change" | "danger" | "view"> = Object.fromEntries(
+  ACTION_GROUPS.flatMap(([group, actions]) =>
+    actions.map(([action]) => [action, group === "Moderation" ? "danger" : group === "Views" ? "view" : "change"]),
+  ),
+);
+const KIND_ICONS = { change: SlidersHorizontal, danger: ShieldAlert, view: Eye };
+
 const ACTION_LABELS: Record<string, string> = Object.fromEntries(ACTION_GROUPS.flatMap(([, actions]) => actions));
 
 /** The query string for a page: only the filters that are set. */
@@ -186,6 +196,11 @@ export function AuditView({ launchData, filters, onFilters, onOpen, onFailure }:
     };
   }, [launchData, filters, before, onFailure, attempt]);
 
+  // How many filters the form has set (the views switch counts when on).
+  const activeFilters = [draft.actor, draft.action, draft.target, draft.from_day, draft.to_day].filter(
+    (value) => value.trim() !== "",
+  ).length + (draft.views ? 1 : 0);
+
   function set<K extends keyof AuditFilters>(name: K, value: AuditFilters[K]) {
     setDraft((current) => ({ ...current, [name]: value }));
   }
@@ -200,7 +215,7 @@ export function AuditView({ launchData, filters, onFilters, onOpen, onFailure }:
   }
 
   return (
-    <section aria-label="Audit log">
+    <section className="screen" aria-label="Audit log">
       <h2>Audit log</h2>
       <p className="hint">Every admin and moderation action, newest first. Opening this log is itself logged.</p>
       <form
@@ -210,6 +225,11 @@ export function AuditView({ launchData, filters, onFilters, onOpen, onFailure }:
           apply(draft);
         }}
       >
+        <details className="card filters">
+          <summary>
+            <span>Filters</span>
+            {activeFilters > 0 && <span className="chip accent">{activeFilters} on</span>}
+          </summary>
         <label>
           Who acted
           <select value={draft.actor} onChange={(event) => set("actor", event.target.value)}>
@@ -258,38 +278,40 @@ export function AuditView({ launchData, filters, onFilters, onOpen, onFailure }:
           <input type="checkbox" checked={draft.views} onChange={(event) => set("views", event.target.checked)} /> Show
           views too (opening reports, accounts, lists)
         </label>
+        </details>
         <button type="submit" className="primary">
           Apply
         </button>
       </form>
 
       {failed && (
-        <div className="notice" role="alert">
-          <p>{failed}</p>
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setFailed(null);
-              setLoading(true);
-              setAttempt((count) => count + 1);
-            }}
-          >
-            Try again
-          </button>
-        </div>
+        <Failed
+          message={failed}
+          onRetry={() => {
+            setFailed(null);
+            setLoading(true);
+            setAttempt((count) => count + 1);
+          }}
+        />
       )}
-      {!loading && !failed && entries.length === 0 && <p className="hint">No entries match.</p>}
+      {!loading && !failed && entries.length === 0 && <Empty title="No entries match.">Try other filters.</Empty>}
       <ul className="list" aria-label="Entries">
         {entries.map((entry) => {
+          const kind = KIND_OF[entry.action] ?? "change";
+          const Icon = KIND_ICONS[kind];
           const content = (
             <>
-              <span className="row-title">
-                {person(entry.actor)} {describe(entry)}
+              <span className={`icon-box ${kind}`} aria-hidden="true">
+                <Icon size={18} />
               </span>
-              <span className="row-meta">
-                {when(entry.at)}
-                {entry.reason && ` · “${entry.reason}”`}
+              <span className="item-body">
+                <span className="row-title">
+                  {person(entry.actor)} {describe(entry)}
+                </span>
+                <span className="row-meta">
+                  {when(entry.at)}
+                  {entry.reason && ` · “${entry.reason}”`}
+                </span>
               </span>
             </>
           );
@@ -297,17 +319,17 @@ export function AuditView({ launchData, filters, onFilters, onOpen, onFailure }:
           return (
             <li key={entry.id}>
               {opens !== null ? (
-                <button type="button" className="row" onClick={() => onOpen(opens)}>
+                <button type="button" className="item" onClick={() => onOpen(opens)}>
                   {content}
                 </button>
               ) : (
-                <div className="row">{content}</div>
+                <div className="item">{content}</div>
               )}
             </li>
           );
         })}
       </ul>
-      {loading && <p className="hint">Loading…</p>}
+      {loading && <Skeletons count={entries.length ? 1 : 4} label="Loading entries" />}
       {!loading && !failed && older !== null && (
         <button
           type="button"
