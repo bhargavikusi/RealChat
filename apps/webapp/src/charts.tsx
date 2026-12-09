@@ -1,14 +1,50 @@
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-// Provisional colours, until the design pass.
-export const COLORS = {
-  primary: "#2481cc",
-  second: "#34a853",
-  third: "#f29900",
-  fourth: "#a142f4",
-  fifth: "#d93025",
-  sixth: "#707579",
+// Chart colours for light and dark (D-073): the brand indigo first, then hues that
+// also differ in lightness, so series stay apart without relying on hue alone. Charts
+// draw in SVG attributes, which can't read the page's CSS colours, so they live here.
+const LIGHT = {
+  primary: "#5b4ee8",
+  second: "#0f8b8d",
+  third: "#c77700",
+  fourth: "#c2337a",
+  fifth: "#c8243f",
+  sixth: "#5f6b7a",
+  grid: "#ebe9f3",
+  axis: "#5f5b70",
+  surface: "#ffffff",
+  text: "#15131f",
 };
+const DARK: typeof LIGHT = {
+  primary: "#8f86ff",
+  second: "#3cc7c9",
+  third: "#ffb547",
+  fourth: "#ff7ab6",
+  fifth: "#ff6b81",
+  sixth: "#a9b4c2",
+  grid: "#2a2735",
+  axis: "#a9a4bd",
+  surface: "#1a1824",
+  text: "#f3f1fa",
+};
+
+/** Whether the page is in dark mode: Telegram's, or the system's outside Telegram. */
+function isDark(): boolean {
+  const theme = document.documentElement.dataset.theme;
+  if (theme) return theme === "dark";
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+}
+
+/** The chart colours for the current mode, read each time a chart draws. */
+export const COLORS = Object.defineProperties(
+  {},
+  Object.fromEntries(
+    (Object.keys(LIGHT) as (keyof typeof LIGHT)[]).map((key) => [
+      key,
+      { enumerable: true, get: () => (isDark() ? DARK : LIGHT)[key] },
+    ]),
+  ),
+) as typeof LIGHT;
 
 /** A length of time, roughly: "45 s", "12 min", "3 h 20 min", "2 d 4 h". */
 export function duration(seconds: number): string {
@@ -45,7 +81,12 @@ function label(start: string, weekly: boolean): string {
 
 /** Says what the charts under it cover, apart from the totals above them. */
 export function PeriodNote({ weekly }: { weekly: boolean }) {
-  return <p className="hint">The charts below are by {weekly ? "week" : "day"} in the selected period.</p>;
+  return (
+    <>
+      <h3 className="over-time">Over time</h3>
+      <p className="hint">The charts below are by {weekly ? "week" : "day"} in the selected period.</p>
+    </>
+  );
 }
 
 /** A chart with a "Show data" table under it, for screen readers and exact numbers.
@@ -66,23 +107,55 @@ export function Chart({
   const rows: Row[] = data.map((bucket) => ({ ...bucket, label: label(bucket.start, weekly) }));
   const axes = (
     <>
-      <CartesianGrid strokeDasharray="3 3" />
-      <XAxis dataKey="label" fontSize={11} minTickGap={16} />
-      <YAxis allowDecimals={false} fontSize={11} width={40} />
-      <Tooltip />
-      {series.length > 1 && <Legend />}
+      <CartesianGrid vertical={false} stroke={COLORS.grid} />
+      <XAxis
+        dataKey="label"
+        fontSize={11}
+        minTickGap={16}
+        tick={{ fill: COLORS.axis }}
+        axisLine={false}
+        tickLine={false}
+      />
+      <YAxis
+        allowDecimals={false}
+        fontSize={11}
+        width={40}
+        tick={{ fill: COLORS.axis }}
+        axisLine={false}
+        tickLine={false}
+      />
+      <Tooltip
+        cursor={{ fill: COLORS.grid }}
+        contentStyle={{
+          background: COLORS.surface,
+          border: `1px solid ${COLORS.grid}`,
+          borderRadius: 12,
+          color: COLORS.text,
+          fontSize: 12,
+        }}
+      />
+      {series.length > 1 && <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />}
     </>
   );
   return (
     <section className="chart" aria-label={title}>
-      <h3>{title}</h3>
+      <h4>{title}</h4>
       <div aria-hidden="true">
         <ResponsiveContainer width="100%" height={220}>
           {bars ? (
             <BarChart data={rows}>
               {axes}
-              {series.map((item) => (
-                <Bar key={item.key} dataKey={item.key} name={item.label} fill={item.color} stackId="all" />
+              {series.map((item, index) => (
+                <Bar
+                  key={item.key}
+                  dataKey={item.key}
+                  name={item.label}
+                  fill={item.color}
+                  stackId="all"
+                  // Rounded only on top of the stack.
+                  radius={index === series.length - 1 ? [6, 6, 0, 0] : 0}
+                  isAnimationActive={false}
+                />
               ))}
             </BarChart>
           ) : (
@@ -95,6 +168,7 @@ export function Chart({
                   dataKey={item.key}
                   name={item.label}
                   stroke={item.color}
+                  strokeWidth={2.5}
                   dot={false}
                   isAnimationActive={false}
                 />

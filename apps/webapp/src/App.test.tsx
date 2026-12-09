@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
-import { duration } from "./charts";
+import { COLORS, duration } from "./charts";
 import { TOAST_MS } from "./ui";
 import { age, QUEUE_LIMIT } from "./HomeView";
 import { followTheme } from "./telegram";
@@ -2069,5 +2069,32 @@ describe("step 3 accessibility", () => {
     expect(document.activeElement).toBe(on);
     await user.keyboard("{ArrowRight}");
     expect(document.activeElement).toBe(screen.getByLabelText("Off"));
+  });
+});
+
+describe("step 4 design", () => {
+  it("draws charts in the light or dark palette", () => {
+    document.documentElement.dataset.theme = "light";
+    expect(COLORS.primary).toBe("#5b4ee8");
+    document.documentElement.dataset.theme = "dark";
+    expect(COLORS.primary).toBe("#8f86ff");
+    expect(COLORS.grid).toBe("#2a2735");
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("keeps one heading outline: Analytics, then sections, then charts", async () => {
+    serve(analyticsHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Analytics" }));
+    await screen.findByRole("list", { name: "Now" });
+    const analytics = screen.getByRole("region", { name: "Analytics" });
+    expect(within(analytics).getByRole("heading", { level: 2 }).textContent).toBe("Analytics");
+    expect(within(analytics).getByRole("heading", { level: 3 }).textContent).toBe("Over time");
+    expect(within(analytics).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual([
+      "Sign-ups and finished onboardings",
+      "Active users",
+      "VIP passes bought",
+    ]);
   });
 });
