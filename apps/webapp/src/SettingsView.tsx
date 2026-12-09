@@ -80,7 +80,7 @@ export function SettingsList({ launchData, search, onSearch, onOpen, onFailure }
       {!settings && !failed && <Skeletons count={4} label="Loading settings" />}
       {settings && groups.length === 0 && <Empty title={`No setting matches “${search.trim()}”.`} />}
       {groups.map((group) => (
-        <Section key={group} title={group}>
+        <Section key={group} title={group} level={3}>
           <ul className="list card group">
             {matching
               .filter((setting) => setting.group === group)
@@ -196,7 +196,7 @@ export function SettingDetail({ launchData, setting, onSaved, onFailure }: Detai
         <p className="eyebrow">{current.group}</p>
         <h2>{current.label}</h2>
       </div>
-      <div className="card value-card" aria-label="Current value">
+      <div className="card value-card" role="group" aria-label="Current value">
         <span className="eyebrow">Now</span>
         <strong>{shown(current, current.value)}</strong>
         <span className="row-meta">

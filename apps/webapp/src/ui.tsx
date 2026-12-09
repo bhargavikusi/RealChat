@@ -38,11 +38,13 @@ export function Failed({ message, onRetry }: { message: string; onRetry: () => v
   );
 }
 
-/** A titled group of content on a screen. */
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+/** A titled group of content on a screen; `level` 3 for one nested under a screen's
+ * own subsections, so the heading outline stays in order. */
+export function Section({ title, level = 2, children }: { title: string; level?: 2 | 3; children: ReactNode }) {
+  const Heading = level === 3 ? "h3" : "h2";
   return (
     <section className="section" aria-label={title}>
-      <h2>{title}</h2>
+      <Heading>{title}</Heading>
       {children}
     </section>
   );

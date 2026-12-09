@@ -2044,3 +2044,30 @@ describe("step 3 design", () => {
     expect(within(filters).getByText("2 on")).toBeTruthy();
   });
 });
+
+describe("step 3 accessibility", () => {
+  it("nests the settings groups under the Settings heading", async () => {
+    await openSettings();
+    const settings = screen.getByRole("region", { name: "Settings" });
+    expect(within(settings).getByRole("heading", { level: 2 }).textContent).toBe("Settings");
+    expect(within(settings).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      "Matching",
+      "Coins & rewards",
+      "Paid features",
+    ]);
+  });
+
+  it("names the current value card, and lets the keyboard reach the On/Off choice", async () => {
+    const user = await openSettings();
+    await user.click(within(screen.getByRole("region", { name: "Paid features" })).getByRole("button"));
+    expect(await screen.findByRole("group", { name: "Current value" })).toBeTruthy();
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    await user.click(within(await screen.findByRole("region", { name: "Coins & rewards" })).getByRole("button"));
+    const on = await screen.findByLabelText("On");
+    on.focus();
+    expect(document.activeElement).toBe(on);
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByLabelText("Off"));
+  });
+});
