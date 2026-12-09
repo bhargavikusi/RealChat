@@ -100,9 +100,9 @@ export function ActionPanel<K extends ActionKind>({
   }
 
   return (
-    <section className="actions" aria-label="Actions">
-      <h3>Decision</h3>
-      <div className="buttons">
+    <section className="section actions" aria-label="Actions">
+      <h2>Decision</h2>
+      <div className="choices">
         {kinds.map((kind) => ({ kind, label: LABELS[kind] })).map((button) => (
           <button
             key={button.kind}
@@ -161,7 +161,10 @@ export function ActionPanel<K extends ActionKind>({
               </select>
             </label>
           )}
-          <button type="submit" className={kind === "ban" ? "danger" : "primary"} disabled={busy}>
+          {/* Fixed above the bottom bar while a choice is open, so it stays in reach
+              however long the page; the spacer keeps it from covering the end. */}
+          <span className="confirm-spacer" aria-hidden="true" />
+          <button type="submit" className={kind === "ban" ? "confirm danger" : "confirm"} disabled={busy}>
             {kind === "warn" ? "Send warning" : kind === "suspend" ? "Suspend" : "Ban"}
           </button>
         </form>
@@ -169,6 +172,11 @@ export function ActionPanel<K extends ActionKind>({
       {message && (
         <p className="notice" role="alert">
           {message}
+        </p>
+      )}
+      {busy && (
+        <p className="hint" role="status">
+          Sending…
         </p>
       )}
     </section>

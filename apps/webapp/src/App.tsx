@@ -12,7 +12,7 @@ import { SettingDetail, SettingsList } from "./SettingsView";
 import { ReportView } from "./ReportView";
 import { DEFAULT_FILTERS, UsersView, type UserFilters } from "./UsersView";
 import { haptic, webApp } from "./telegram";
-import { Item } from "./ui";
+import { Item, notice, Toast, type Notice } from "./ui";
 
 // Loaded only when an admin opens Analytics: the charts are most of the app's size.
 const AnalyticsView = lazy(() => import("./AnalyticsView").then((module) => ({ default: module.AnalyticsView })));
@@ -83,7 +83,9 @@ export function App() {
   const launchData = webApp()?.initData ?? "";
   const [state, setState] = useState<State>(launchData ? { kind: "loading" } : { kind: "reopen" });
   const [screen, setScreen] = useState<Screen>(startScreen);
-  const [notice, setNotice] = useState<string | null>(null);
+  // The outcome of an action, or a failure that left a screen: shown as a toast.
+  const [toast, setNotice] = useState<Notice | null>(null);
+  const clearNotice = useCallback(() => setNotice(null), []);
   // Kept here, so going back from an account to the directory keeps the search.
   const [userFilters, setUserFilters] = useState<UserFilters>(DEFAULT_FILTERS);
   // And going back from an account to the analytics keeps the dashboard and period.
@@ -100,7 +102,7 @@ export function App() {
       setState({ kind: failure });
     } else {
       setScreen({ name: "queue" });
-      setNotice(MESSAGES[failure]);
+      setNotice(notice(MESSAGES[failure], "error"));
     }
   }, []);
 
@@ -121,6 +123,7 @@ export function App() {
     const go = () => {
       if (!target) return;
       haptic("select");
+      setNotice(null); // an outcome belongs to the screen it was shown on
       setScreen(target);
     };
     if (target) {
@@ -165,6 +168,7 @@ export function App() {
       )}
       {state.kind === "signedIn" && (
         <>
+          <Toast notice={toast} onClose={clearNotice} />
           <nav className="bottom-bar" aria-label="Sections">
             {TABS.filter((item) => !item.adminOnly || state.me.role === "admin").map(({ tab: name, label, icon: Icon, screen: target }) => (
               <button
@@ -203,7 +207,6 @@ export function App() {
           {screen.name === "queue" && (
             <Queue
               launchData={launchData}
-              notice={notice}
               onOpen={(id) => {
                 go({ name: "report", id, back: { name: "queue" } });
               }}
@@ -215,7 +218,7 @@ export function App() {
               launchData={launchData}
               reportId={screen.id}
               onDone={(done) => {
-                setNotice(done);
+                setNotice(notice(done));
                 // The queue, where the outcome is shown, unless it came from an account.
                 setScreen(screen.back.name === "account" ? screen.back : { name: "queue" });
               }}
@@ -295,7 +298,6 @@ export function App() {
               launchData={launchData}
               accountId={screen.id}
               isAdmin={state.me.role === "admin"}
-              notice={notice}
               onOpenReport={(id) => {
                 go({ name: "report", id, back: screen });
               }}

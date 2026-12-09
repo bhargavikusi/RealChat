@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import { duration } from "./charts";
+import { TOAST_MS } from "./ui";
 import { age, QUEUE_LIMIT } from "./HomeView";
 import { followTheme } from "./telegram";
 import { when } from "./labels";
@@ -239,12 +240,19 @@ describe("a report", () => {
     serve(defaultHandler);
     await openReport();
     expect(screen.getByText("“Says she is 15”")).toBeTruthy();
-    expect(screen.getByText(/Reports received: 2 \(1 open\)/)).toBeTruthy();
-    expect(screen.getByText(/Warning · Spam, scams, or advertising/)).toBeTruthy();
+    const record = screen.getByRole("region", { name: "Record" });
+    expect(within(within(record).getByRole("list", { name: "Figures" }))
+        .getAllByRole("listitem")
+        .map((stat) => stat.textContent)).toEqual([
+      "1Warnings",
+      "1Suspensions and bans",
+      "2Reports received (1 open)",
+    ]);
+    expect(within(record).getByText(/^Spam, scams, or advertising ·/)).toBeTruthy();
     // A suspension shows when it ends.
     expect(screen.getByText(/Suspension \(3 days, until .*2026/)).toBeTruthy();
     const chat = screen.getByRole("region", { name: "Chat" });
-    expect(within(chat).getByText(/Private mode · view once/)).toBeTruthy();
+    expect(within(chat).getByLabelText("Markers").textContent).toBe("Private modeView once");
     expect(within(chat).getByText("Dice")).toBeTruthy();
     // Only the photo can be sent; the dice has no file.
     expect(within(chat).getAllByRole("button", { name: /View in Telegram/ })).toHaveLength(1);
@@ -464,7 +472,7 @@ describe("account lookup", () => {
 
   it("opens the account; a moderator can't lift a ban", async () => {
     await openAccount("moderator");
-    expect(screen.getByText(/Status: banned/)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Account" })).getByText("Banned")).toBeTruthy();
     const received = screen.getByRole("region", { name: "Reports received" });
     expect(within(received).getByRole("button", { name: /Appears under 18/ })).toBeTruthy();
     // Only admins lift bans, and moderators get no stored chats.
@@ -518,7 +526,7 @@ describe("account lookup", () => {
     const messages = await within(stored).findByRole("list", { name: "Messages" });
     // Labelled from the account's side, not as a report.
     expect(within(messages).queryByText(/Reporter|Reported/)).toBeNull();
-    expect(within(messages).getAllByText(/^(Account|Partner) ·/).length).toBe(2);
+    expect(within(messages).getAllByText(/^(Account|Partner)$/).length).toBe(2);
     expect(bodyOf(calls.find((call) => call.path.endsWith("/threads/open")))).toEqual({
       reason: "Appeal from support",
       kind: "chat",
@@ -1594,7 +1602,7 @@ describe("the app shell", () => {
     // The first three, urgent first as the queue lists them, and a way to the rest.
     expect(within(attention).getAllByRole("listitem")).toHaveLength(3);
     expect(within(attention).getAllByRole("listitem")[0]?.textContent).toBe(
-      "UrgentSpam or scamProfile · Person 01 h",
+      "Urgent Spam or scamProfile · Person 01 h",
     );
     await user.click(within(attention).getByRole("button", { name: "See all 5 reports" }));
     expect(await screen.findByRole("region", { name: "Open reports" })).toBeTruthy();
@@ -1727,5 +1735,241 @@ describe("age", () => {
     expect(
       ["2026-12-07T11:48:00Z", "2026-12-07T07:00:00Z", "2026-12-05T11:00:00Z"].map((at) => age(at, now)),
     ).toEqual(["12 min", "5 h", "2 d"]);
+  });
+});
+
+describe("toasts", () => {
+  it("shows an outcome above the bar, with a success haptic, then fades", async () => {
+    serve(defaultHandler);
+    const user = await openReport();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await user.click(screen.getByRole("button", { name: "Close, no action" }));
+      const shown = await screen.findByText("Report closed with no action.");
+      expect(shown.getAttribute("role")).toBe("status");
+      expect(shown.className).toBe("toast");
+      expect(window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred).toHaveBeenCalledWith("success");
+      await act(async () => {
+        vi.advanceTimersByTime(TOAST_MS);
+      });
+      expect(screen.queryByText("Report closed with no action.")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a failure that leaves a screen as an alert toast", async () => {
+    serve((path, init) =>
+      path === "/api/moderation/reports/7" ? { status: 404, body: { error: "not_found" } } : defaultHandler(path, init),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Appears under 18/ }));
+    const toast = await screen.findByText("That wasn't found.");
+    expect(toast.className).toBe("toast error");
+    expect(toast.getAttribute("role")).toBe("alert");
+    expect(window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred).toHaveBeenCalledWith("error");
+  });
+});
+
+describe("people", () => {
+  it("shows each status as a chip, and a deleted account plainly", async () => {
+    serve((path, init) =>
+      path === "/api/moderation/reports/7"
+        ? {
+            status: 200,
+            body: {
+              ...REVIEW,
+              reported: { ...REVIEW.reported, status: "suspended" },
+              record: {
+                ...REVIEW.record,
+                actions: [
+                  ...REVIEW.record.actions,
+                  { kind: "ban", rule: "threats", days: null, ends_at: null, created_at: "2026-11-20T12:00:00Z" },
+                ],
+              },
+              reporter: { ...REVIEW.reporter, deleted: true, nickname: null, public_id: null, status: "deleted" },
+            },
+          }
+        : defaultHandler(path, init),
+    );
+    await openReport();
+    const reported = screen.getByRole("region", { name: "Reported" });
+    expect(within(reported).getByText("Suspended").className).toBe("chip warn");
+    const reporter = screen.getByRole("region", { name: "Reporter" });
+    expect(within(reporter).getByText("Deleted account")).toBeTruthy();
+    // Suspensions and bans are counted together.
+    const figures = within(screen.getByRole("region", { name: "Record" })).getByRole("list", { name: "Figures" });
+    expect(within(figures).getAllByRole("listitem")[1]?.textContent).toBe("2Suspensions and bans");
+  });
+});
+
+describe("step 2 review fixes", () => {
+  it("restarts the toast for the same outcome twice", async () => {
+    serve(defaultHandler);
+    const user = await openReport();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const chat = screen.getByRole("region", { name: "Chat" });
+      const send = () => user.click(within(chat).getByRole("button", { name: /View in Telegram/ }));
+      await send();
+      await screen.findByText(/queued for deletion/);
+      await act(async () => {
+        vi.advanceTimersByTime(TOAST_MS - 1000);
+      });
+      await send();
+      await act(async () => {
+        vi.advanceTimersByTime(TOAST_MS - 1000);
+      });
+      // Still there: the second send started its own four seconds, and ticked again.
+      expect(screen.getByText(/queued for deletion/)).toBeTruthy();
+      expect(
+        vi.mocked(window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred ?? vi.fn()).mock.calls.filter(
+          ([type]) => type === "success",
+        ),
+      ).toHaveLength(2);
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(screen.queryByText(/queued for deletion/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows a repeat in full even if the last one was fading", async () => {
+    serve(defaultHandler);
+    const user = await openReport();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const chat = screen.getByRole("region", { name: "Chat" });
+      const send = () => user.click(within(chat).getByRole("button", { name: /View in Telegram/ }));
+      await send();
+      await act(async () => {
+        vi.advanceTimersByTime(TOAST_MS - 100);
+      });
+      expect((await screen.findByText(/queued for deletion/)).className).toBe("toast leaving");
+      await send();
+      await waitFor(() => expect(screen.getByText(/queued for deletion/).className).toBe("toast"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the same account outcome in full again", async () => {
+    serve(lookupHandler("moderator"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Lookup" }));
+    await user.type(screen.getByLabelText(/RealChat ID/), "abcdefg");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByRole("article", { name: "Account 42" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const warn = async () => {
+        await user.click(await screen.findByRole("button", { name: "Warn" }));
+        await user.selectOptions(screen.getByLabelText("Rule broken"), "spam");
+        await user.click(screen.getByRole("button", { name: "Send warning" }));
+      };
+      await warn();
+      const first = await screen.findByText("Warning recorded; they'll be notified.");
+      await act(async () => {
+        vi.advanceTimersByTime(TOAST_MS - 100);
+      });
+      expect(first.className).toBe("toast leaving");
+      await warn();
+      await waitFor(() =>
+        expect(screen.getByText("Warning recorded; they'll be notified.").className).toBe("toast"),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fades a toast out before removing it", async () => {
+    serve(defaultHandler);
+    const user = await openReport();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await user.click(screen.getByRole("button", { name: "Close, no action" }));
+      const toast = await screen.findByText("Report closed with no action.");
+      await act(async () => {
+        vi.advanceTimersByTime(TOAST_MS - 100);
+      });
+      expect(toast.className).toBe("toast leaving");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears an outcome when going back", async () => {
+    serve(lookupHandler("admin"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Lookup" }));
+    await user.type(screen.getByLabelText(/RealChat ID/), "abcdefg");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByRole("article", { name: "Account 42" });
+    const received = screen.getByRole("region", { name: "Reports received" });
+    await user.click(within(received).getByRole("button", { name: /Appears under 18/ }));
+    await screen.findByRole("article", { name: "Report 7" });
+    await user.click(screen.getByRole("button", { name: "Close, no action" }));
+    await screen.findByRole("article", { name: "Account 42" });
+    expect(screen.getByText("Report closed with no action.")).toBeTruthy();
+    const back = vi.mocked(window.Telegram?.WebApp?.BackButton?.onClick ?? vi.fn()).mock.calls.at(-1)?.[0];
+    act(() => back?.());
+    expect(screen.queryByText("Report closed with no action.")).toBeNull();
+  });
+
+  it("announces an action being sent", async () => {
+    let release: () => void = () => undefined;
+    serve(defaultHandler);
+    const respond = vi.mocked(fetch).getMockImplementation();
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/action")) await new Promise<void>((resolve) => (release = resolve));
+      return respond ? respond(input, init) : new Response("{}");
+    });
+    const user = await openReport();
+    await user.click(screen.getByRole("button", { name: "Close, no action" }));
+    const sending = await screen.findByText("Sending…");
+    expect(sending.getAttribute("role")).toBe("status");
+    await act(async () => release());
+  });
+
+  it("says when the queue is full, and keeps its ages current", async () => {
+    const start = Date.now();
+    const full: QueueItem[] = Array.from({ length: QUEUE_LIMIT }, (_, index) => ({
+      ...SPAM_REPORT,
+      id: 200 + index,
+      created_at: new Date(start - 3_600_000 - 60_000).toISOString(),
+    }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      serve((path, init) => (path === "/api/moderation/reports" ? { status: 200, body: full } : defaultHandler(path, init)));
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(<App />);
+      await user.click(await screen.findByRole("button", { name: "Reports" }));
+      const queue = await screen.findByRole("region", { name: "Open reports" });
+      await within(queue).findAllByRole("listitem");
+      expect(within(queue).getByRole("heading").textContent).toBe("Open reports · 100+");
+      expect(within(queue).getAllByRole("listitem")[0]?.textContent).toMatch(/1 h$/);
+      await act(async () => {
+        vi.advanceTimersByTime(60 * 60_000);
+      });
+      expect(within(queue).getAllByRole("listitem")[0]?.textContent).toMatch(/2 h$/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("separates the Open chip from the reason for screen readers", async () => {
+    serve(lookupHandler("moderator"));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Lookup" }));
+    await user.type(screen.getByLabelText(/RealChat ID/), "abcdefg");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const received = await screen.findByRole("region", { name: "Reports received" });
+    expect(within(received).getByRole("button").textContent).toMatch(/^Open Appears under 18/);
   });
 });
