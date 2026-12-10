@@ -9,7 +9,9 @@ Each tick:
    the batch, and paired before everyone else, oldest VIP first.
 4. Each pair is taken out of the queue atomically, then the conversation is created
    and committed in PostgreSQL. Only after that commit are both users told. If the
-   database refuses the match, both are put back in the queue in their old place.
+   database refuses the match, both are put back in the queue in their old place. A
+   search that can't go back (cancelled meanwhile, or its claim ran out) ends there:
+   its held coins are returned at once and the user is told.
 
 A Redis lock lets only one matcher run at a time, so pairing never races itself; the
 unique index on open conversations still guards against any double match.
@@ -66,6 +68,10 @@ class MatchNotifier(Protocol):
 
     async def search_expired(self, user_id: int, refunded: bool) -> None:
         """`refunded`: whether coins held for the search were given back."""
+
+    async def search_stopped(self, user_id: int, cancelled: bool, refunded: bool) -> None:
+        """A search that could not go back in the queue after a failed match: the user
+        `cancelled` it meanwhile, or it ended on its own. `refunded` as above."""
 
 
 # Held coins of a paid search still held this long after its time limit are released.
@@ -325,17 +331,41 @@ class Matcher:
     async def _put_back(self, claimed: Claimed, now: datetime) -> None:
         """Put a claimed search back in the queue. If it can't go back, it was cancelled
         while the match was being made, or its claim ran out: either way it ends here,
-        and is recorded as such (D-072)."""
+        and is recorded as such (D-072). Its held coins are returned at once and the user
+        is told (D-074).
+
+        Also called while a database failure propagates, so nothing after the requeue
+        raises: a hold that can't be released now is left to the stale-hold sweep.
+        """
         if await self._queue.requeue(claimed):
             return
-        cancelled = await self._queue.current(claimed.user_id) == CANCELLED
+        try:
+            current: str | None = await self._queue.current(claimed.user_id)
+            known = True
+        except RedisError as exc:
+            logger.warning("could not read a stopped search", extra=exception_summary(exc))
+            current, known = None, False
+        cancelled = current == CANCELLED
+        search = parse_search(claimed.search_id)
+        paid = search.wants is not None
         await history.record_now(
-            self._sessions,
-            history.is_paid(claimed.search_id),
-            claimed.started_at,
-            now,
-            "cancelled" if cancelled else "ended",
+            self._sessions, paid, claimed.started_at, now, "cancelled" if cancelled else "ended"
         )
+        try:
+            refunded = await self._release_hold(claimed.user_id, search, now)
+        except Exception as exc:
+            logger.warning("could not release a stopped search hold", extra=exception_summary(exc))
+            refunded = False
+        if not known:
+            return  # whether they cancelled or are searching again is unknown: say nothing
+        if cancelled and not paid:
+            return  # the Cancel tap was answered already, and there are no coins to mention
+        if not cancelled and current is not None:
+            return  # the user has started another search meanwhile; it is still running
+        try:
+            await self._notifier.search_stopped(claimed.user_id, cancelled, refunded)
+        except Exception as exc:
+            logger.warning("could not notify a stopped search", extra=exception_summary(exc))
 
     async def _release(self, claimed: Claimed) -> None:
         """Release a claimed search. On a Redis failure the claim marker simply expires."""

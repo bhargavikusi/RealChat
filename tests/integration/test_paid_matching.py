@@ -1,18 +1,21 @@
 """Paid matching with a chosen gender (D-050)."""
 
 import asyncio
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from aiogram.methods import SendPhoto
 from redis.asyncio import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from apps.bot import chat as ch
 from apps.bot import onboarding as ob
 from apps.bot.endings import MEET_PROMPT, RANDOM_BUTTON, PaidSearchAction
-from apps.bot.keyboards import NEW_CHAT
+from apps.bot.keyboards import NEW_CHAT, main_keyboard
 from apps.bot.legal import CONTINUE_BUTTON as CONTINUE
 from backend.config.settings import BotSettings
 from backend.modules.admin import service as admin
@@ -23,7 +26,7 @@ from backend.modules.chat.models import Conversation
 from backend.modules.coins import service as coins
 from backend.modules.coins.models import CoinHold, CoinTransaction
 from backend.modules.matching import history
-from backend.modules.matching.queue import Search
+from backend.modules.matching.queue import Search, SearchQueue
 from backend.modules.users.models import Profile, User
 from tests.support.chat import TERMS, USER_ID, Chat
 from tests.support.db import finished_searches, wait_until_blocked
@@ -385,3 +388,263 @@ async def test_a_gender_change_in_progress_is_waited_for(
         await ticking
     assert await open_chats(session_factory) == 0
     assert await paid_entries(session_factory) == []
+
+
+# --- A search that can't go back in the queue after a failed match (#124) --------------
+
+
+def refuse_match(monkeypatch: pytest.MonkeyPatch, before: object) -> None:
+    """The database refuses the match, after `before` ran while both searches were held."""
+
+    async def refused(session: AsyncSession, first: int, second: int) -> int:
+        await before()  # type: ignore[operator]
+        raise IntegrityError("insert", {}, Exception("simulated unique violation"))
+
+    monkeypatch.setattr(chat_service, "start_conversation", refused)
+
+
+def fail_database(monkeypatch: pytest.MonkeyPatch, before: object) -> None:
+    """The database fails while the match is checked, after `before` ran."""
+    real = chat_service.eligible_for_matching
+
+    async def failing(*args: object, lock: bool = False, **kwargs: object) -> set[int]:
+        if lock:
+            await before()  # type: ignore[operator]
+            raise ConnectionError("simulated database outage")
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(chat_service, "eligible_for_matching", failing)
+
+
+def cancels(world: World, user_id: int) -> object:
+    """The user's Cancel while the matcher holds the search. Straight to the queue: the
+    bot's handler would wait for the user row the match has locked, which in this single
+    event loop never comes free."""
+
+    async def cancel() -> None:
+        search_id = await world.queue.current_search(user_id)
+        assert await world.queue.cancel(user_id, str(search_id)) is None
+
+    return cancel
+
+
+async def stopped_messages(world: World, telegram_id: int) -> list[str]:
+    return [
+        text_of(m)
+        for m in world.worker.sent_to(telegram_id)
+        if ch.SEARCH_CANCELLED in text_of(m) or ch.SEARCH_STOPPED in text_of(m)
+    ]
+
+
+async def hold_states(sessions: Sessions) -> list[str]:
+    async with sessions() as session:
+        return list((await session.execute(select(CoinHold.status))).scalars())
+
+
+async def test_a_paid_search_cancelled_during_a_refused_match_gets_its_coins_back_at_once(
+    world: World, carl: Chat, session_factory: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    refuse_match(monkeypatch, cancels(world, await world.user_id(USER_ID)))
+    await world.tick()
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert await hold_states(session_factory) == ["released"]
+    assert await paid_entries(session_factory) == []
+    assert await stopped_messages(world, USER_ID) == [f"{ch.SEARCH_CANCELLED} {ch.COINS_RETURNED}"]
+    told = world.worker.sent_to(USER_ID)[-1]
+    assert told.reply_markup == main_keyboard()
+    assert ("cancelled", True) in await finished_searches(session_factory)
+    # Carl goes back in the queue and hears nothing.
+    assert await world.queue.current_search(await world.user_id(CARL_ID)) is not None
+    assert await stopped_messages(world, CARL_ID) == []
+
+    # Later ticks and the stale-hold sweep change nothing more.
+    monkeypatch.undo()
+    await world.matcher.tick(datetime.now(UTC) + timedelta(minutes=30))
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert await stopped_messages(world, USER_ID) == [f"{ch.SEARCH_CANCELLED} {ch.COINS_RETURNED}"]
+
+
+async def test_a_paid_search_cancelled_during_a_database_failure_gets_its_coins_back(
+    world: World, carl: Chat, session_factory: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    alice_cancels = cancels(world, await world.user_id(USER_ID))
+    fail_database(monkeypatch, alice_cancels)
+    with pytest.raises(ConnectionError):
+        await world.tick()
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert await hold_states(session_factory) == ["released"]
+    assert await stopped_messages(world, USER_ID) == [f"{ch.SEARCH_CANCELLED} {ch.COINS_RETURNED}"]
+    assert await world.queue.current_search(await world.user_id(CARL_ID)) is not None
+
+
+async def test_a_paid_claim_that_ran_out_gets_its_coins_back_and_the_menu(
+    world: World,
+    carl: Chat,
+    session_factory: Sessions,
+    redis: Redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    alice = await world.user_id(USER_ID)
+
+    async def claim_runs_out() -> None:
+        await redis.delete(f"match:search:{alice}")
+
+    refuse_match(monkeypatch, claim_runs_out)
+    await world.tick()
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert await stopped_messages(world, USER_ID) == [
+        f"{ch.SEARCH_STOPPED} {ch.COINS_RETURNED}\n\n{MEET_PROMPT}"
+    ]
+    assert ("ended", True) in await finished_searches(session_factory)
+
+
+async def test_a_free_claim_that_ran_out_is_told_its_search_ended(
+    world: World, carl: Chat, redis: Redis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, RANDOM_BUTTON)
+    await choose(carl, RANDOM_BUTTON)
+    alice = await world.user_id(USER_ID)
+
+    async def claim_runs_out() -> None:
+        await redis.delete(f"match:search:{alice}")
+
+    refuse_match(monkeypatch, claim_runs_out)
+    await world.tick()
+    assert await stopped_messages(world, USER_ID) == [f"{ch.SEARCH_STOPPED}\n\n{MEET_PROMPT}"]
+
+
+async def test_a_free_search_cancelled_during_a_refused_match_gets_no_second_answer(
+    world: World, carl: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, RANDOM_BUTTON)
+    await choose(carl, RANDOM_BUTTON)
+    alice_cancels = cancels(world, await world.user_id(USER_ID))
+    refuse_match(monkeypatch, alice_cancels)
+    await world.tick()
+    assert await stopped_messages(world, USER_ID) == []
+
+
+async def test_a_new_search_started_after_the_claim_ran_out_is_left_alone(
+    world: World,
+    carl: Chat,
+    session_factory: Sessions,
+    redis: Redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    alice = await world.user_id(USER_ID)
+
+    async def claim_runs_out_and_alice_searches_again() -> None:
+        await redis.delete(f"match:search:{alice}")
+        await world.queue.start(alice, time.time(), "abcd-female")
+
+    refuse_match(monkeypatch, claim_runs_out_and_alice_searches_again)
+    await world.tick()
+    # The first search's coins are back; the new search runs on, unannounced.
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert await stopped_messages(world, USER_ID) == []
+    assert await world.queue.current_search(alice) == "abcd-female"
+
+
+async def test_a_concurrent_stale_hold_sweep_returns_the_coins_only_once(
+    world: World, carl: Chat, session_factory: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    alice_cancels = cancels(world, await world.user_id(USER_ID))
+    swept_at = datetime.now(UTC) + timedelta(hours=1)
+    async with session_factory() as sweeping:
+        # The sweep has released the hold but not committed yet when the matcher
+        # tries to release it too.
+        assert await coins.release_stale(sweeping, "paid_match", swept_at, swept_at) == 1
+        refuse_match(monkeypatch, alice_cancels)
+        ticking = asyncio.create_task(world.tick())
+        await wait_until_blocked(session_factory)  # the matcher's release waits
+        await sweeping.commit()
+        await ticking
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    async with session_factory() as session:
+        hold = (await session.execute(select(CoinHold))).scalar_one()
+    assert (hold.status, hold.settled_at) == ("released", swept_at)  # settled by the sweep
+    assert await paid_entries(session_factory) == []
+    # Still reported as returned: they are back, whoever returned them.
+    assert await stopped_messages(world, USER_ID) == [f"{ch.SEARCH_CANCELLED} {ch.COINS_RETURNED}"]
+
+
+async def test_a_release_that_fails_during_a_database_failure_is_left_to_the_sweep(
+    world: World, carl: Chat, session_factory: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    cancel = cancels(world, await world.user_id(USER_ID))
+
+    async def alice_cancels() -> None:
+        await cancel()  # type: ignore[operator]
+
+        async def failing_release(*args: object) -> bool:
+            raise ConnectionError("simulated release failure")
+
+        monkeypatch.setattr(coins, "release", failing_release)
+
+    fail_database(monkeypatch, alice_cancels)
+    with pytest.raises(ConnectionError, match="outage"):  # the original failure
+        await world.tick()
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 2)  # still held
+    assert await stopped_messages(world, USER_ID) == [ch.SEARCH_CANCELLED]  # no coins promised
+
+    monkeypatch.undo()
+    await world.matcher.tick(datetime.now(UTC) + timedelta(minutes=13))
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)  # the sweep's
+
+
+async def test_a_failed_message_never_stops_the_matcher(
+    world: World, carl: Chat, session_factory: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    alice_cancels = cancels(world, await world.user_id(USER_ID))
+
+    async def unreachable(*args: object) -> None:
+        raise RuntimeError("simulated Telegram failure")
+
+    refuse_match(monkeypatch, alice_cancels)
+    monkeypatch.setattr(world.matcher._notifier, "search_stopped", unreachable)
+    await world.tick()
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    # The matcher went on: Carl is back in the queue.
+    assert await world.queue.current_search(await world.user_id(CARL_ID)) is not None
+
+
+async def test_an_unreadable_search_state_never_hides_a_database_failure(
+    world: World, carl: Chat, session_factory: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    cancel = cancels(world, await world.user_id(USER_ID))
+
+    async def alice_cancels_then_redis_fails() -> None:
+        await cancel()  # type: ignore[operator]
+
+        async def unreadable(*args: object) -> str | None:
+            raise RedisConnectionError("simulated Redis failure")
+
+        monkeypatch.setattr(SearchQueue, "current", unreadable)
+
+    fail_database(monkeypatch, alice_cancels_then_redis_fails)
+    with pytest.raises(ConnectionError, match="database outage"):  # the original failure
+        await world.tick()
+    # Alice's search is over either way: her coins are back, recorded as ended, and as
+    # it's unknown whether she cancelled or searches again, she is told nothing.
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert ("ended", True) in await finished_searches(session_factory)
+    assert await stopped_messages(world, USER_ID) == []
+    # Carl was still put back.
+    monkeypatch.undo()  # this check reads the queue too
+    assert await world.queue.current_search(await world.user_id(CARL_ID)) is not None

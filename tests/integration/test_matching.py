@@ -35,6 +35,7 @@ class RecordingNotifier:
         self.expired: list[int] = []
         self.charged: list[dict[int, int]] = []
         self.refunded: list[bool] = []
+        self.stopped: list[tuple[int, bool, bool]] = []
 
     async def matched(
         self, conversation_id: int, first: int, second: int, charged: dict[int, int]
@@ -45,6 +46,9 @@ class RecordingNotifier:
     async def search_expired(self, user_id: int, refunded: bool) -> None:
         self.expired.append(user_id)
         self.refunded.append(refunded)
+
+    async def search_stopped(self, user_id: int, cancelled: bool, refunded: bool) -> None:
+        self.stopped.append((user_id, cancelled, refunded))
 
 
 async def _eligible_user(sessions: Sessions, telegram_id: int) -> int:
@@ -752,6 +756,7 @@ async def test_a_dropped_search_is_recorded_as_ended(
 async def test_a_search_cancelled_during_a_refused_match_is_recorded_once(
     matcher: Matcher,
     queue: SearchQueue,
+    notifier: RecordingNotifier,
     people: list[int],
     session_factory: Sessions,
     monkeypatch: pytest.MonkeyPatch,
@@ -770,11 +775,13 @@ async def test_a_search_cancelled_during_a_refused_match_is_recorded_once(
     assert await _finished(session_factory) == [
         ("cancelled", False, NOW - timedelta(seconds=9), NOW)
     ]
+    assert notifier.stopped == []  # a free Cancel was answered already
 
 
 async def test_a_claim_that_ran_out_during_a_refused_match_is_recorded_as_ended(
     matcher: Matcher,
     queue: SearchQueue,
+    notifier: RecordingNotifier,
     people: list[int],
     session_factory: Sessions,
     redis: Redis,
@@ -790,6 +797,7 @@ async def test_a_claim_that_ran_out_during_a_refused_match_is_recorded_as_ended(
     monkeypatch.setattr(chat, "start_conversation", claim_expired_then_refused)
     await matcher.tick(NOW)
     assert await _finished(session_factory) == [("ended", False, NOW - timedelta(seconds=9), NOW)]
+    assert notifier.stopped == [(b, False, False)]
 
 
 async def test_a_failed_record_never_undoes_a_match(

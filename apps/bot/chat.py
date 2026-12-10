@@ -96,6 +96,8 @@ NOT_ENOUGH_COINS = (
 COINS_RETURNED = "Your held coins were returned."
 COINS_USED = "🪙 {coins} used for this chat."
 SEARCH_ENDED = "This search has already ended."
+# A search that stopped while a match was being made, without the user cancelling it.
+SEARCH_STOPPED = "Your search has ended."
 NO_ONE_FOUND = "No one is available right now. Please try again in a little while."
 MATCHED = "🎭 You're connected! Say hi."
 PARTNER_HEADER = "Your chat partner:"
@@ -474,6 +476,19 @@ class ChatNotifier:
             price = await menu_price(session)
             await session.commit()
         text = f"{NO_ONE_FOUND} {COINS_RETURNED}" if refunded else NO_ONE_FOUND
+        await send_menu(self._bot, telegram_id, price, text)
+
+    async def search_stopped(self, user_id: int, cancelled: bool, refunded: bool) -> None:
+        async with self._sessions() as session:
+            telegram_id = await _telegram_id(session, user_id)
+            price = None if cancelled else await menu_price(session)
+            await session.commit()
+        if price is None:
+            # The Cancel tap only got "already ended": this is the answer to it.
+            text = f"{SEARCH_CANCELLED} {COINS_RETURNED}" if refunded else SEARCH_CANCELLED
+            await self._bot.send_message(telegram_id, text, reply_markup=main_keyboard())
+            return
+        text = f"{SEARCH_STOPPED} {COINS_RETURNED}" if refunded else SEARCH_STOPPED
         await send_menu(self._bot, telegram_id, price, text)
 
 
