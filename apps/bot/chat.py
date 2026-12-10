@@ -481,9 +481,9 @@ class ChatNotifier:
     async def search_stopped(self, user_id: int, cancelled: bool, refunded: bool) -> None:
         async with self._sessions() as session:
             telegram_id = await _telegram_id(session, user_id)
-            price = await menu_price(session)
+            price = None if cancelled else await menu_price(session)
             await session.commit()
-        if cancelled:
+        if price is None:
             # The Cancel tap only got "already ended": this is the answer to it.
             text = f"{SEARCH_CANCELLED} {COINS_RETURNED}" if refunded else SEARCH_CANCELLED
             await self._bot.send_message(telegram_id, text, reply_markup=main_keyboard())

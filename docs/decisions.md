@@ -504,9 +504,8 @@ Work happens on short-lived issue branches, such as `feature/12-onboarding`, cre
 **Decision:**
 
 * **Ledger:** every change to a user's coins is an append-only ledger entry (database triggers reject updates, deletes, and truncation; corrections are compensating entries) with a unique idempotency key. A balance is the sum of the user's entries. No negative balances.
-* **Holds:** coins for a paid search are set aside when it starts, taken only when the match is committed, and released at once on cancel, time limit, or failure.
+* **Holds:** coins for a paid search are set aside when it starts, taken only when the match is committed, and released at once on cancel, time limit, or failure. A search stopped during a failed match: see D-074.
 * **Paid matching:** "Who do you want to meet?" offers men, women, or other genders for one price (admin runtime setting, default 2 coins), shown on each button. Without enough available coins, the user is told and pointed to /coins. The payer's match message says how many coins were used; cancelling or a search that finds no one says the coins were returned. If the held coins cannot be taken when a match is made, the match is not made. A paid searcher can be matched with anyone whose gender fits, including free random searchers, provided each fits the other's own choice. Only those who chose a gender pay; if both chose, both pay. The partner is never told who paid. Settles O-004.
-* **A search stopped during a failed match** (2026-12-09, #124): when a match is refused or fails after the matcher has claimed both searches, a search that can't go back in the queue (the user cancelled it meanwhile, or the matcher's claim ran out) has its held coins released at once, not by the stale-hold sweep. A paid search the user cancelled is told "Search cancelled.", with "Your held coins were returned." when they are back, and the main keyboard. A search whose claim ran out, paid or free, is told "Your search has ended." with the same coins line and the menu, unless the user has already started another search. A free search the user cancelled gets nothing more: its Cancel was answered. A hold that can't be released during a database failure is left to the sweep, and no coins are promised.
 * **Earning, before purchases exist:**
   * Welcome bonus: 10 coins on completing onboarding, once per Telegram account ever.
   * Invite links: the inviter gets 10 coins when an invited person who has never used the bot completes onboarding. The new user gets 10 once, as their welcome bonus, never both. An inviter is rewarded for at most 10 invites per day. "Never used the bot" means never completed a profile and never deleted an account; someone who only opened the bot before still counts. The first inviter stays. The inviter is told, without names, when an eligible new user starts the bot through their link (invalid links, self-invites, and existing or deleted accounts are ignored without a notice), and again if the reward is earned. The reward is withheld when the inviter's account is not active, the daily cap is reached, or the invited user has ever deleted an account.
@@ -913,6 +912,19 @@ Work happens on short-lived issue branches, such as `feature/12-onboarding`, cre
 * Delivered in four steps (owner decision): the design system, shell, and Home; then reports, lookup, and accounts; then users, settings, and the audit log; then analytics.
 
 **Why:** Owner request for a professional, real-app experience for staff, after the features were built plainly first (D-072).
+
+### D-074 — A paid search stopped during a failed match
+
+**Date:** 2026-12-09
+**Decision:** (owner)
+
+* When a match is refused or fails after the matcher has claimed both searches, a search that can't go back in the queue (the user cancelled it meanwhile, or the matcher's claim ran out) ends there. A paid search's held coins are released at once, not left to the stale-hold sweep (D-050).
+* A paid search the user cancelled is told "Search cancelled." with the main keyboard, followed by "Your held coins were returned." when they are back.
+* A search whose claim ran out, paid or free, is told "Your search has ended." with the menu. A paid one adds "Your held coins were returned." when they are back; a free one holds no coins, so it never does.
+* No message for a free search the user cancelled (its Cancel was answered already), for a user who has started another search meanwhile, or when the search's state can't be read.
+* A hold that can't be released then (for example during a database failure) is left to the stale-hold sweep, and the message promises no coins. A failed release or message is logged and never replaces the error that stopped the match.
+
+**Why:** Owner decision: coins should not stay held for minutes after a search has ended, and the user should know their search stopped.
 
 ## Open
 

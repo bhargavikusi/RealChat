@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from aiogram.methods import SendPhoto
 from redis.asyncio import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -25,7 +26,7 @@ from backend.modules.chat.models import Conversation
 from backend.modules.coins import service as coins
 from backend.modules.coins.models import CoinHold, CoinTransaction
 from backend.modules.matching import history
-from backend.modules.matching.queue import Search
+from backend.modules.matching.queue import Search, SearchQueue
 from backend.modules.users.models import Profile, User
 from tests.support.chat import TERMS, USER_ID, Chat
 from tests.support.db import finished_searches, wait_until_blocked
@@ -617,3 +618,33 @@ async def test_a_failed_message_never_stops_the_matcher(
     monkeypatch.setattr(world.matcher._notifier, "search_stopped", unreachable)
     await world.tick()
     assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    # The matcher went on: Carl is back in the queue.
+    assert await world.queue.current_search(await world.user_id(CARL_ID)) is not None
+
+
+async def test_an_unreadable_search_state_never_hides_a_database_failure(
+    world: World, carl: Chat, session_factory: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await choose(world.alice, MEN)
+    await choose(carl, RANDOM_BUTTON)
+    cancel = cancels(world, await world.user_id(USER_ID))
+
+    async def alice_cancels_then_redis_fails() -> None:
+        await cancel()  # type: ignore[operator]
+
+        async def unreadable(*args: object) -> str | None:
+            raise RedisConnectionError("simulated Redis failure")
+
+        monkeypatch.setattr(SearchQueue, "current", unreadable)
+
+    fail_database(monkeypatch, alice_cancels_then_redis_fails)
+    with pytest.raises(ConnectionError, match="database outage"):  # the original failure
+        await world.tick()
+    # Alice's search is over either way: her coins are back, recorded as ended, and as
+    # it's unknown whether she cancelled or searches again, she is told nothing.
+    assert await balance(session_factory, USER_ID) == coins.Balance(10, 0)
+    assert ("ended", True) in await finished_searches(session_factory)
+    assert await stopped_messages(world, USER_ID) == []
+    # Carl was still put back.
+    monkeypatch.undo()  # this check reads the queue too
+    assert await world.queue.current_search(await world.user_id(CARL_ID)) is not None

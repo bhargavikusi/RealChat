@@ -332,14 +332,19 @@ class Matcher:
         """Put a claimed search back in the queue. If it can't go back, it was cancelled
         while the match was being made, or its claim ran out: either way it ends here,
         and is recorded as such (D-072). Its held coins are returned at once and the user
-        is told (D-050).
+        is told (D-074).
 
         Also called while a database failure propagates, so nothing after the requeue
         raises: a hold that can't be released now is left to the stale-hold sweep.
         """
         if await self._queue.requeue(claimed):
             return
-        current = await self._queue.current(claimed.user_id)
+        try:
+            current: str | None = await self._queue.current(claimed.user_id)
+            known = True
+        except RedisError as exc:
+            logger.warning("could not read a stopped search", extra=exception_summary(exc))
+            current, known = None, False
         cancelled = current == CANCELLED
         search = parse_search(claimed.search_id)
         paid = search.wants is not None
@@ -351,6 +356,8 @@ class Matcher:
         except Exception as exc:
             logger.warning("could not release a stopped search hold", extra=exception_summary(exc))
             refunded = False
+        if not known:
+            return  # whether they cancelled or are searching again is unknown: say nothing
         if cancelled and not paid:
             return  # the Cancel tap was answered already, and there are no coins to mention
         if not cancelled and current is not None:
