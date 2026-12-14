@@ -65,7 +65,7 @@ class ActivityMiddleware(BaseMiddleware):
             and not is_refund(event)
         ):
             now = self._clock()
-            await users.record_activity(session, user.id, now, ACTIVITY_INTERVAL)
+            await users.record_activity(session, user.id, ACTIVITY_INTERVAL)
             day = users.activity_day(now)
             if day != self._day or len(self._seen) >= SEEN_LIMIT:
                 self._day, self._seen = day, set()

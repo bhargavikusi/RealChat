@@ -558,6 +558,32 @@ async def test_a_pass_from_before_a_deletion_stays_gone_whatever_the_app_clock_s
     assert (await account(session_factory)).vip_until is None
 
 
+async def test_a_pass_after_vip_ended_starts_a_new_period_whatever_the_app_clock_says(
+    chat: Chat, session_factory: Sessions
+) -> None:
+    # VIP ended half an hour ago, but the app's clock runs an hour behind the database's:
+    # the pass still starts a new period, with Ghost mode on (D-064, D-075).
+    ended = datetime.now(UTC) - timedelta(minutes=30)
+    async with session_factory() as session:
+        await session.execute(
+            update(User)
+            .where(User.telegram_user_id == USER_ID)
+            .values(vip_until=ended, ghost_mode=False)
+        )
+        await session.commit()
+    await chat.send("/vip")
+    await chat.press(BUY_VIP)
+    payload = chat.session.invoices()[-1].payload
+    await chat.checkout(payload, 780)
+    async with session_factory() as session:
+        behind = datetime.now(UTC) - timedelta(hours=1)
+        await payments.fulfil(session, USER_ID, "charge-1", payload, "XTR", 780, behind)
+        await session.commit()
+    user = await account(session_factory)
+    assert user.ghost_mode is True
+    assert user.vip_until is not None and user.vip_until > ended + PASS
+
+
 def test_vip_end_adds_each_pass_from_the_later_of_its_purchase_and_the_end_so_far() -> None:
     day = datetime(2026, 11, 1, tzinfo=UTC)
     assert payments.vip_end([]) is None

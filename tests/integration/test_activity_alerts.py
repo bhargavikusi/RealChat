@@ -405,7 +405,7 @@ async def test_a_deletion_after_the_purchase_counts_whatever_the_app_clock_says(
     assert await rows(session_factory) == [("refunded", "unavailable")]
 
 
-async def test_activity_after_the_purchase_counts_whatever_the_app_clock_says(
+async def test_activity_recorded_after_the_purchase_fires_it(
     world: World, session_factory: Sessions
 ) -> None:
     await buy(world.alice, session_factory, BOB_ID)
@@ -415,11 +415,9 @@ async def test_activity_after_the_purchase_counts_whatever_the_app_clock_says(
             .where(User.telegram_user_id == BOB_ID)
             .values(last_active_at=now() - timedelta(days=1))
         )
-        # Bob uses RealChat while the app's clock runs an hour behind: his activity is
-        # still dated after the purchase (D-075).
-        await users.record_activity(
-            session, BOB_ID, now() - timedelta(hours=1), timedelta(minutes=1)
-        )
+        # Bob uses RealChat: his activity is dated by the database's clock, like the
+        # purchase, so it counts as after it (D-075).
+        await users.record_activity(session, BOB_ID, timedelta(minutes=1))
         await session.commit()
     assert await jobs(session_factory, world.bob).tick(now()) == 1
     assert await rows(session_factory) == [("fired", None)]

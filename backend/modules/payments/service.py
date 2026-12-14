@@ -323,7 +323,7 @@ async def fulfil(
         if invoice.coins:
             await coins.credit(session, user.id, invoice.coins, "vip_coins", key)
         # A new VIP period starts with Ghost mode on; an extension keeps the choice (D-064).
-        new_period = user.vip_until is None or user.vip_until <= now
+        new_period = user.vip_until is None or user.vip_until <= bought_at
         values = {"vip_until": vip_until, **({"ghost_mode": True} if new_period else {})}
         await session.execute(update(User).where(User.id == user.id).values(**values))
     else:

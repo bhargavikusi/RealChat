@@ -446,7 +446,7 @@ Each Telegram Stars payment received for a coin pack or a VIP pass (D-061, D-062
 | `refund_reason` | varchar(32), nullable | `account_deleted` (the payment arrived after the account was deleted), `admin` (an admin refunded it with the CLI), or `telegram` (Telegram reported it refunded, D-065). Set exactly when the status is not `paid` (constraint). |
 | `refund_note` | text, nullable | Why an admin refunded it; set, and not blank, exactly when the reason is `admin` (constraint). |
 | `refund_shortfall` | integer, nullable | Coins a refund reported by Telegram couldn't take back because they were spent; positive, and only with the reason `telegram` (constraint). NULL when none were missing. |
-| `created_at`, `refunded_at` | timestamptz | `refunded_at` is set exactly when the status is `refunded` (constraint). `created_at` is the purchase moment by the database's clock, read once the account row is locked; a VIP pass starts from it (D-075). |
+| `created_at`, `refunded_at` | timestamptz | `refunded_at` is set exactly when the status is `refunded` (constraint). `created_at` is the purchase moment by the database's clock, read once the account row is locked (D-075). A VIP pass starts from it when no VIP is running; an extension starts from the current `vip_until` instead (D-062). |
 | `vip_until` | timestamptz, nullable | For a VIP pass that was granted, the VIP end date it produced (D-062); kept as a record, including after account deletion. |
 | `refund_retry_at` | timestamptz, nullable | When the worker may next try a refund still owed; set exactly when the status is `refund_due` (constraint). Each claim moves it 5 minutes ahead. A partial index on it covers `refund_due` rows. |
 

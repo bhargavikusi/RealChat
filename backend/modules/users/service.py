@@ -98,22 +98,20 @@ async def user_id_for(session: AsyncSession, public_id: str) -> int | None:
 ACTIVITY_ZONE = ZoneInfo("Asia/Kolkata")
 
 
-async def record_activity(
-    session: AsyncSession, telegram_user_id: int, now: datetime, every: timedelta
-) -> None:
-    """Note that an active account used RealChat at `now` (D-051).
+async def record_activity(session: AsyncSession, telegram_user_id: int, every: timedelta) -> None:
+    """Note that an active account used RealChat just now (D-051).
 
     Written only when the stored time is at least `every` old, so a busy user causes at
     most one write per interval. This is RealChat activity, never Telegram presence.
-    The time stored is the database's, as activity alerts compare it with their own
-    purchase time (D-075).
+    Both the time stored and the interval check use the database's clock, as activity
+    alerts compare it with their own purchase time (D-075).
     """
     await session.execute(
         update(User)
         .where(
             User.telegram_user_id == telegram_user_id,
             User.status == "active",
-            User.last_active_at <= now - every,
+            User.last_active_at <= func.clock_timestamp() - every,
         )
         .values(last_active_at=func.clock_timestamp())
     )
