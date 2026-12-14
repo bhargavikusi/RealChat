@@ -301,6 +301,35 @@ async def test_checkout_declines_an_invoice_from_before_a_deletion(
     assert _answer(chat) == (False, REFUSED[Refusal.UNKNOWN])
 
 
+async def test_an_invoice_from_before_a_deletion_is_declined_whatever_the_app_clock_says(
+    chat: Chat, session_factory: Sessions
+) -> None:
+    # The app's clock runs an hour behind the database's: the deletion is still dated
+    # after the invoice, because its time comes from the database (D-075).
+    payload = await _buy(chat)
+    user_id = await _user_id(session_factory)
+    async with session_factory() as session:
+        await users.delete_account(session, user_id, datetime.now(UTC) - timedelta(hours=1))
+        await session.commit()
+    await chat.checkout(payload, 80)
+    assert _answer(chat) == (False, REFUSED[Refusal.UNKNOWN])
+
+
+async def test_an_invoice_after_a_return_is_accepted_whatever_the_app_clock_says(
+    chat: Chat, session_factory: Sessions
+) -> None:
+    # The app's clock runs an hour ahead of the database's: an invoice made after the
+    # user came back still counts as after the deletion (D-075).
+    user_id = await _user_id(session_factory)
+    async with session_factory() as session:
+        await users.delete_account(session, user_id, datetime.now(UTC) + timedelta(hours=1))
+        await session.commit()
+    await complete_onboarding(chat)
+    payload = await _buy(chat)
+    await chat.checkout(payload, 80)
+    assert _answer(chat) == (True, None)
+
+
 # --- Payment ---------------------------------------------------------------------------
 
 

@@ -231,8 +231,13 @@ async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> 
     deleting cannot be used to escape a restriction. A moderator or admin role is reset
     to "user" and the change is audit-logged, so a returning account has no special
     access until it is granted again (D-034).
+
+    `deleted_at` comes from the database's clock, read once the account is locked, not
+    from `now`: it is compared with times the database sets (invoices, payments, chats,
+    alerts, audit entries), and two clocks could put those on the wrong side (D-075).
     """
     user = await lock_user(session, user_id)
+    deleted_at = await session.scalar(select(func.clock_timestamp()))
     await session.execute(delete(ProfileChange).where(ProfileChange.user_id == user_id))
     await session.execute(delete(TermsAcceptance).where(TermsAcceptance.user_id == user_id))
     await session.execute(delete(Profile).where(Profile.user_id == user_id))
@@ -286,7 +291,7 @@ async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> 
     user.ghost_mode = True
     if user.status not in RESTRICTED_STATUSES:
         user.status = "deleted"
-    user.deleted_at = now
+    user.deleted_at = deleted_at
     if user.role != "user":
         session.add(
             AdminAuditEntry(

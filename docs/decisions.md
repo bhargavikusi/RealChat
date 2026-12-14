@@ -926,6 +926,16 @@ Work happens on short-lived issue branches, such as `feature/12-onboarding`, cre
 
 **Why:** Owner decision: coins should not stay held for minutes after a search has ended, and the user should know their search stopped.
 
+### D-075 — One clock for times compared with each other
+
+**Date:** 2026-12-14
+**Decision:** (owner)
+
+* An account's deletion time (`users.deleted_at`) comes from the database's clock (`clock_timestamp()`, read once the account row is locked), not from the application's. Every "before or after the deletion" check compares it with a time the database sets: invoices and payments (D-061, D-062, D-065), chats (past partners and visits), activity alerts, and audit entries (D-072).
+* Tests that compare an application-set time check it against the application's clock, and database-set times against the database's.
+
+**Why:** Times from two clocks can land on the wrong side of each other when the clocks differ (here Docker's clock drifting from the host's; in production, an app and a database on different machines), which made a payment test fail now and then and could, rarely, accept an old invoice after a deletion or refuse a new one after a return.
+
 ## Open
 
 Each of these needs the owner's decision. Until then, the behavior stays configurable and is not presented to users as final.

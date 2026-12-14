@@ -158,14 +158,31 @@ async def test_both_users_are_warned_then_the_chat_ends(
         assert_chat_ended(world.worker, chat_id, IDLE_ENDED)
 
 
+async def _state(world: World, sessions: Sessions, now: datetime) -> str:
+    """The chat's idle state and what was sent, so a failure shows its cause."""
+    conversation = await _conversation(sessions)
+    return (
+        f"now={now.isoformat()} last_activity_at={conversation.last_activity_at} "
+        f"idle_warned_at={conversation.idle_warned_at} ended_at={conversation.ended_at} "
+        f"end_reason={conversation.end_reason} "
+        f"alice_bot={world.alice.session.sent_texts()[-3:]} "
+        f"worker={world.worker.sent_texts()[-4:]}"
+    )
+
+
 async def test_a_message_after_the_warning_keeps_the_chat(
     world: World, idle: IdleChats, session_factory: Sessions
 ) -> None:
+    # Failed once in a slow full run and never since (#134): the assertions say why.
     now = datetime.now(UTC)
     await _set(session_factory, last_activity_at=now - QUIET)
-    await idle.tick(now)
+    warned = await idle.tick(now)
+    assert warned == (1, 0), f"{warned} {await _state(world, session_factory, now)}"
     await world.alice.send("Still here!")
-    assert await idle.tick(now + GRACE) == (0, 0)
+    after = await _conversation(session_factory)
+    assert after.idle_warned_at is None, await _state(world, session_factory, now)
+    result = await idle.tick(now + GRACE)
+    assert result == (0, 0), f"{result} {await _state(world, session_factory, now)}"
     assert (await _conversation(session_factory)).ended_at is None
 
 

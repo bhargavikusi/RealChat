@@ -83,12 +83,21 @@ async def full_user_id(session_factory: Sessions) -> int:
         return user.id
 
 
+async def _database_now(sessions: Sessions) -> datetime:
+    async with sessions() as session:
+        found: datetime | None = await session.scalar(select(func.clock_timestamp()))
+        assert found is not None
+        return found
+
+
 async def test_delete_account_erases_personal_data_and_keeps_a_minimal_record(
     session_factory: Sessions, full_user_id: int
 ) -> None:
+    before = await _database_now(session_factory)
     async with session_factory() as session:
         await service.delete_account(session, full_user_id, NOW)
         await session.commit()
+    after = await _database_now(session_factory)
 
     async with session_factory() as session:
         profile = await service.get_profile(session, full_user_id)
@@ -109,7 +118,9 @@ async def test_delete_account_erases_personal_data_and_keeps_a_minimal_record(
     assert await _count(session_factory, TermsAcceptance) == 0
 
     user = await _user(session_factory)
-    assert (user.id, user.status, user.deleted_at) == (full_user_id, "deleted", NOW)
+    assert (user.id, user.status) == (full_user_id, "deleted")
+    # Dated by the database's clock, not the `now` passed in (D-075).
+    assert user.deleted_at is not None and before <= user.deleted_at <= after
 
 
 async def test_deleting_a_restricted_account_keeps_the_restriction(
@@ -122,7 +133,7 @@ async def test_deleting_a_restricted_account_keeps_the_restriction(
         await session.commit()
 
     user = await _user(session_factory)
-    assert (user.status, user.deleted_at) == ("banned", NOW)
+    assert (user.status, user.deleted_at is not None) == ("banned", True)
     assert (await load_profile(session_factory)).nickname is None
 
 
