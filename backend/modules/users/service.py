@@ -14,6 +14,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.clock import database_now
 from backend.modules.activity_alerts.models import ActivityAlert
 from backend.modules.admin.models import AdminAuditEntry
 from backend.modules.chat_requests.models import ChatRequest
@@ -104,6 +105,8 @@ async def record_activity(
 
     Written only when the stored time is at least `every` old, so a busy user causes at
     most one write per interval. This is RealChat activity, never Telegram presence.
+    The time stored is the database's, as activity alerts compare it with their own
+    purchase time (D-075).
     """
     await session.execute(
         update(User)
@@ -112,7 +115,7 @@ async def record_activity(
             User.status == "active",
             User.last_active_at <= now - every,
         )
-        .values(last_active_at=now)
+        .values(last_active_at=func.clock_timestamp())
     )
 
 
@@ -237,7 +240,7 @@ async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> 
     alerts, audit entries), and two clocks could put those on the wrong side (D-075).
     """
     user = await lock_user(session, user_id)
-    deleted_at = await session.scalar(select(func.clock_timestamp()))
+    deleted_at = await database_now(session)
     await session.execute(delete(ProfileChange).where(ProfileChange.user_id == user_id))
     await session.execute(delete(TermsAcceptance).where(TermsAcceptance.user_id == user_id))
     await session.execute(delete(Profile).where(Profile.user_id == user_id))

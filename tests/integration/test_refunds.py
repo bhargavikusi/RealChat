@@ -536,6 +536,28 @@ async def test_passes_from_before_an_account_deletion_dont_come_back(
     assert (await account(session_factory)).vip_until is None
 
 
+async def test_a_pass_from_before_a_deletion_stays_gone_whatever_the_app_clock_says(
+    chat: Chat, session_factory: Sessions
+) -> None:
+    # Paid while the app's clock ran an hour ahead of the database's: the payment is
+    # still dated before the deletion, as both use the database's clock (D-075).
+    await chat.send("/vip")
+    await chat.press(BUY_VIP)
+    first = chat.session.invoices()[-1].payload
+    await chat.checkout(first, 780)
+    async with session_factory() as session:
+        ahead = datetime.now(UTC) + timedelta(hours=1)
+        await payments.fulfil(session, USER_ID, "charge-1", first, "XTR", 780, ahead)
+        await session.commit()
+    async with session_factory() as session:
+        await users.delete_account(session, (await account(session_factory)).id, datetime.now(UTC))
+        await session.commit()
+    await complete_onboarding(chat)
+    second = await buy_vip(chat, "charge-2")
+    await chat.refunded("charge-2", second, 780)
+    assert (await account(session_factory)).vip_until is None
+
+
 def test_vip_end_adds_each_pass_from_the_later_of_its_purchase_and_the_end_so_far() -> None:
     day = datetime(2026, 11, 1, tzinfo=UTC)
     assert payments.vip_end([]) is None

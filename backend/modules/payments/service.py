@@ -28,6 +28,7 @@ from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.clock import database_now
 from backend.modules.admin.settings import SettingKey
 from backend.modules.coins import service as coins
 from backend.modules.payments.models import StarsInvoice, StarsPayment
@@ -260,12 +261,17 @@ async def fulfil(
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
+    # The purchase moment, by the database's clock as `deleted_at` is, since the two are
+    # compared (D-075). A pass's VIP starts from it and refunds rebuild VIP from the
+    # payment's `created_at`, so both must be this one value.
+    bought_at = await database_now(session)
     deleted = user.status == "deleted" or (
         user.deleted_at is not None and invoice.created_at <= user.deleted_at
     )
     vip_until: datetime | None = None
     if invoice.days is not None and not deleted:
-        start = user.vip_until if user.vip_until is not None and user.vip_until > now else now
+        running = user.vip_until is not None and user.vip_until > bought_at
+        start = user.vip_until if running and user.vip_until is not None else bought_at
         vip_until = start + timedelta(days=invoice.days)
     payment_id = await session.scalar(
         insert(StarsPayment)
@@ -278,7 +284,7 @@ async def fulfil(
             refund_reason="account_deleted" if deleted else None,
             refund_retry_at=now + REFUND_RETRY if deleted else None,
             vip_until=vip_until,
-            created_at=now,
+            created_at=bought_at,
         )
         .on_conflict_do_nothing(index_elements=["telegram_charge_id"])
         .returning(StarsPayment.id)

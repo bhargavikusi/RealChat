@@ -360,16 +360,20 @@ async def test_activity_is_recorded_at_most_once_per_interval(session_factory: S
     async with session_factory() as session:
         await users.get_or_create_user(session, USER_ID)
         await session.commit()
-    await set_last_active(session_factory, USER_ID, NOW - ACTIVITY_INTERVAL)
+    now = datetime.now(UTC)
+    old = now - ACTIVITY_INTERVAL
+    await set_last_active(session_factory, USER_ID, old)
     async with session_factory() as session:
-        await users.record_activity(session, USER_ID, NOW, ACTIVITY_INTERVAL)
+        await users.record_activity(session, USER_ID, now, ACTIVITY_INTERVAL)
         await session.commit()
-    assert await last_active(session_factory, USER_ID) == NOW
-    later = NOW + ACTIVITY_INTERVAL - timedelta(seconds=1)
+    # Stored by the database's clock (D-075), so only checked to have moved on.
+    recorded = await last_active(session_factory, USER_ID)
+    assert recorded > old
+    later = now + ACTIVITY_INTERVAL - timedelta(seconds=1)
     async with session_factory() as session:
         await users.record_activity(session, USER_ID, later, ACTIVITY_INTERVAL)
         await session.commit()
-    assert await last_active(session_factory, USER_ID) == NOW
+    assert await last_active(session_factory, USER_ID) == recorded
 
 
 async def test_using_the_bot_records_activity(

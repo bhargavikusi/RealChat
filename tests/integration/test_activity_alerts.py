@@ -386,6 +386,45 @@ async def test_a_returning_account_is_someone_new(world: World, session_factory:
     assert await rows(session_factory) == [("refunded", "unavailable")]
 
 
+async def test_a_deletion_after_the_purchase_counts_whatever_the_app_clock_says(
+    world: World, session_factory: Sessions
+) -> None:
+    # Bought while the app's clock ran an hour ahead of the database's: Bob's deletion
+    # still comes after the purchase, as both use the database's clock (D-075).
+    alice = await user_id(session_factory, USER_ID)
+    bob = await user_id(session_factory, BOB_ID)
+    async with session_factory() as session:
+        await alerts.buy(session, alice, bob, "ahead", 1, now() + timedelta(hours=1))
+        await session.commit()
+    async with session_factory() as session:
+        await users.delete_account(session, bob, now())
+        await session.commit()
+    await complete_onboarding(world.bob)  # Bob comes back as a new account
+    await bob_uses_realchat(session_factory, after=timedelta(seconds=10))
+    assert await jobs(session_factory, world.bob).tick(now()) == 1
+    assert await rows(session_factory) == [("refunded", "unavailable")]
+
+
+async def test_activity_after_the_purchase_counts_whatever_the_app_clock_says(
+    world: World, session_factory: Sessions
+) -> None:
+    await buy(world.alice, session_factory, BOB_ID)
+    async with session_factory() as session:  # long enough ago for a new record
+        await session.execute(
+            update(User)
+            .where(User.telegram_user_id == BOB_ID)
+            .values(last_active_at=now() - timedelta(days=1))
+        )
+        # Bob uses RealChat while the app's clock runs an hour behind: his activity is
+        # still dated after the purchase (D-075).
+        await users.record_activity(
+            session, BOB_ID, now() - timedelta(hours=1), timedelta(minutes=1)
+        )
+        await session.commit()
+    assert await jobs(session_factory, world.bob).tick(now()) == 1
+    assert await rows(session_factory) == [("fired", None)]
+
+
 async def test_cancelling_ends_it_without_a_refund(world: World, session_factory: Sessions) -> None:
     await buy(world.alice, session_factory, BOB_ID)
     before = await balance(session_factory, USER_ID)

@@ -182,7 +182,7 @@ async def test_a_message_after_the_warning_keeps_the_chat(
     after = await _conversation(session_factory)
     assert after.idle_warned_at is None, await _state(world, session_factory, now)
     result = await idle.tick(now + GRACE)
-    assert result == (0, 0), f"{result} {await _state(world, session_factory, now)}"
+    assert result == (0, 0), f"{result} {await _state(world, session_factory, now + GRACE)}"
     assert (await _conversation(session_factory)).ended_at is None
 
 

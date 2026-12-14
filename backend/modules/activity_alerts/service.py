@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
 
-from sqlalchemy import ColumnElement, and_, exists, false, or_, select, update
+from sqlalchemy import ColumnElement, and_, exists, false, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
@@ -140,7 +140,9 @@ async def buy(
                     target_user_id=target_id,
                     idempotency_key=key,
                     price=price,
-                    created_at=now,
+                    # The database's clock, like `deleted_at` and `last_active_at`,
+                    # which it is compared with (D-075).
+                    created_at=func.clock_timestamp(),
                 )
                 # The same Buy, or another alert for the same person, got there first.
                 .on_conflict_do_nothing()
