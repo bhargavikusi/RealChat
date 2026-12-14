@@ -317,6 +317,9 @@ async def test_media_is_sent_protected_and_queued_for_deletion(
     panel: Panel, people: dict[str, int], session_factory: Sessions
 ) -> None:
     report_id, ids = await _chat_report(session_factory, people)
+    # The deletion time is set from the app's clock, so it is checked against that clock,
+    # not against the row's `created_at`, which the database's clock sets.
+    before = datetime.now(UTC)
 
     for item, method_type in ((ids["photo"], SendPhoto), (ids["video"], SendVideo)):
         response = panel.post(
@@ -330,14 +333,14 @@ async def test_media_is_sent_protected_and_queued_for_deletion(
     photo = panel.post(f"/api/moderation/reports/{report_id}/media", {"source": "photo"})
     assert photo.status_code == 200
     assert panel.telegram.requests[-1].photo == "AgAC-bob-photo"  # type: ignore[attr-defined]
+    after = datetime.now(UTC)
 
     async with session_factory() as session:
         queued = (await session.scalars(select(TelegramDeletion))).all()
     assert len(queued) == 3
     for entry in queued:
         assert entry.chat_id == MODERATOR
-        delay = entry.not_before - entry.created_at
-        assert timedelta(minutes=9) < delay <= timedelta(minutes=10, seconds=5)
+        assert before + timedelta(minutes=10) <= entry.not_before <= after + timedelta(minutes=10)
     assert [
         value for action, value in await _audit(session_factory) if action == "media_viewed"
     ] == [

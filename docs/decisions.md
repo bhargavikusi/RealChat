@@ -926,6 +926,18 @@ Work happens on short-lived issue branches, such as `feature/12-onboarding`, cre
 
 **Why:** Owner decision: coins should not stay held for minutes after a search has ended, and the user should know their search stopped.
 
+### D-075 — One clock for times compared with each other
+
+**Date:** 2026-12-14
+**Decision:** (owner)
+
+* An account's deletion time (`users.deleted_at`) comes from the database's clock (`clock_timestamp()`, read once the account row is locked), not from the application's.
+* So do the times it is compared with. Invoices, chats, and audit entries already took the database's default. Payments now take the database's time too, read once the account row is locked; a VIP pass bought when no VIP is running starts from that same moment (and whether VIP is still running is judged by it), so a refund rebuilds VIP exactly (D-061, D-062, D-065). Activity alerts' purchase time and `users.last_active_at`, which alerts compare with each other and with the deletion (D-059), also come from the database's clock, and so does the once-a-minute check on recording activity.
+* Comparisons left between the two clocks are against windows of a minute or more (an invoice's one-hour validity, alert periods in days), where a small difference doesn't matter.
+* Tests that compare an application-set time check it against the application's clock, and database-set times against the database's.
+
+**Why:** Times from two clocks can land on the wrong side of each other when the clocks differ (here Docker's clock drifting from the host's; in production, an app and a database on different machines), which made a payment test fail now and then and could, rarely, accept an old invoice after a deletion or refuse a new one after a return, count a pass from before a deletion when rebuilding VIP, or misjudge whether activity or a deletion came after an alert was bought.
+
 ## Open
 
 Each of these needs the owner's decision. Until then, the behavior stays configurable and is not presented to users as final.

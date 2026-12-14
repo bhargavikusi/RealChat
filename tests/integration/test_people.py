@@ -360,16 +360,25 @@ async def test_activity_is_recorded_at_most_once_per_interval(session_factory: S
     async with session_factory() as session:
         await users.get_or_create_user(session, USER_ID)
         await session.commit()
-    await set_last_active(session_factory, USER_ID, NOW - ACTIVITY_INTERVAL)
+    old = datetime.now(UTC) - timedelta(days=1)
+    await set_last_active(session_factory, USER_ID, old)
     async with session_factory() as session:
-        await users.record_activity(session, USER_ID, NOW, ACTIVITY_INTERVAL)
+        await users.record_activity(session, USER_ID, ACTIVITY_INTERVAL)
         await session.commit()
-    assert await last_active(session_factory, USER_ID) == NOW
-    later = NOW + ACTIVITY_INTERVAL - timedelta(seconds=1)
+    # Stored and checked by the database's clock (D-075), so the boundaries are set from
+    # the stored time.
+    recorded = await last_active(session_factory, USER_ID)
+    assert recorded > old
+    async with session_factory() as session:  # within the interval: not written again
+        await users.record_activity(session, USER_ID, ACTIVITY_INTERVAL)
+        await session.commit()
+    assert await last_active(session_factory, USER_ID) == recorded
+    # Once the stored time is a whole interval old, the next use is recorded.
+    await set_last_active(session_factory, USER_ID, recorded - ACTIVITY_INTERVAL)
     async with session_factory() as session:
-        await users.record_activity(session, USER_ID, later, ACTIVITY_INTERVAL)
+        await users.record_activity(session, USER_ID, ACTIVITY_INTERVAL)
         await session.commit()
-    assert await last_active(session_factory, USER_ID) == NOW
+    assert await last_active(session_factory, USER_ID) > recorded - ACTIVITY_INTERVAL
 
 
 async def test_using_the_bot_records_activity(
@@ -409,7 +418,7 @@ async def test_only_active_accounts_have_activity_recorded(session_factory: Sess
         await session.commit()
     await set_last_active(session_factory, USER_ID, NOW - timedelta(days=1))
     async with session_factory() as session:
-        await users.record_activity(session, USER_ID, NOW, ACTIVITY_INTERVAL)
+        await users.record_activity(session, USER_ID, ACTIVITY_INTERVAL)
         await session.commit()
     assert await last_active(session_factory, USER_ID) == NOW - timedelta(days=1)
 

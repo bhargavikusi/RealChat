@@ -14,6 +14,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.clock import database_now
 from backend.modules.activity_alerts.models import ActivityAlert
 from backend.modules.admin.models import AdminAuditEntry
 from backend.modules.chat_requests.models import ChatRequest
@@ -97,22 +98,22 @@ async def user_id_for(session: AsyncSession, public_id: str) -> int | None:
 ACTIVITY_ZONE = ZoneInfo("Asia/Kolkata")
 
 
-async def record_activity(
-    session: AsyncSession, telegram_user_id: int, now: datetime, every: timedelta
-) -> None:
-    """Note that an active account used RealChat at `now` (D-051).
+async def record_activity(session: AsyncSession, telegram_user_id: int, every: timedelta) -> None:
+    """Note that an active account used RealChat just now (D-051).
 
     Written only when the stored time is at least `every` old, so a busy user causes at
     most one write per interval. This is RealChat activity, never Telegram presence.
+    Both the time stored and the interval check use the database's clock, as activity
+    alerts compare it with their own purchase time (D-075).
     """
     await session.execute(
         update(User)
         .where(
             User.telegram_user_id == telegram_user_id,
             User.status == "active",
-            User.last_active_at <= now - every,
+            User.last_active_at <= func.clock_timestamp() - every,
         )
-        .values(last_active_at=now)
+        .values(last_active_at=func.clock_timestamp())
     )
 
 
@@ -231,8 +232,13 @@ async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> 
     deleting cannot be used to escape a restriction. A moderator or admin role is reset
     to "user" and the change is audit-logged, so a returning account has no special
     access until it is granted again (D-034).
+
+    `deleted_at` comes from the database's clock, read once the account is locked, not
+    from `now`: it is compared with times the database sets (invoices, payments, chats,
+    alerts, audit entries), and two clocks could put those on the wrong side (D-075).
     """
     user = await lock_user(session, user_id)
+    deleted_at = await database_now(session)
     await session.execute(delete(ProfileChange).where(ProfileChange.user_id == user_id))
     await session.execute(delete(TermsAcceptance).where(TermsAcceptance.user_id == user_id))
     await session.execute(delete(Profile).where(Profile.user_id == user_id))
@@ -286,7 +292,7 @@ async def delete_account(session: AsyncSession, user_id: int, now: datetime) -> 
     user.ghost_mode = True
     if user.status not in RESTRICTED_STATUSES:
         user.status = "deleted"
-    user.deleted_at = now
+    user.deleted_at = deleted_at
     if user.role != "user":
         session.add(
             AdminAuditEntry(

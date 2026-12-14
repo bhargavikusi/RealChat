@@ -388,22 +388,26 @@ async def test_an_entry_from_before_a_deletion_stays_unnamed_after_a_return(
     panel: Panel, people: dict[str, int], session_factory: Sessions
 ) -> None:
     bob = people["bob"]
+    await _delete(session_factory, bob, NOW)
+    async with session_factory() as session:
+        # Dated by the database's clock (D-075), so the entries are placed around it.
+        deleted_at = await session.scalar(select(User.deleted_at).where(User.id == bob))
+    assert deleted_at is not None
     await _entry(
         session_factory,
         "account_warned",
         people["admin"],
         bob,
-        at=NOW - timedelta(days=1),
+        at=deleted_at - timedelta(days=1),
         new_value="before",
     )
-    await _delete(session_factory, bob, NOW)
     await _come_back(session_factory, bob, "New Bob")
     await _entry(
         session_factory,
         "account_warned",
         people["admin"],
         bob,
-        at=NOW + timedelta(hours=2),
+        at=deleted_at + timedelta(hours=2),
         new_value="after",
     )
     entries = _get(panel).json()["entries"]

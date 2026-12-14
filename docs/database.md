@@ -16,8 +16,8 @@ There is one row per Telegram account.
 | `telegram_user_id` | bigint, unique | Telegram's stable numeric user ID. Usernames change and are never used as keys. |
 | `status` | varchar(16) | One of `active`, `suspended`, `banned`, `deleted`. Defaults to `active`. A constraint requires `deleted_at` whenever the status is `deleted`. `suspended` and `banned` are set by moderation actions (D-071). |
 | `created_at` | timestamptz | |
-| `last_active_at` | timestamptz | When the user last used RealChat (D-051): updated by the bot for each private-chat update from an active account, at most once a minute. RealChat activity only, never Telegram online status. |
-| `deleted_at` | timestamptz, nullable | When the user last deleted their account (D-016). Kept if they return. |
+| `last_active_at` | timestamptz | When the user last used RealChat (D-051): updated by the bot for each private-chat update from an active account, at most once a minute. RealChat activity only, never Telegram online status. Set from the database's clock (D-075). |
+| `deleted_at` | timestamptz, nullable | When the user last deleted their account (D-016). Kept if they return. Set from the database's clock once the account row is locked, since it is compared with times the database sets (D-075). |
 | `vip_until` | timestamptz, nullable | VIP lasts until this time (D-062). The user is VIP while it is in the future, so expiry needs no job. A VIP pass sets it to the later of now and its current value, plus the pass's days. A refunded pass sets it to what the user's other standing passes give, never later than it was (D-065). Cleared on account deletion. |
 | `ghost_mode` | boolean | Ghost mode (D-064), default true: while the user is VIP and it is on, opening a profile card records no visit. Set to true by a payment that starts a new VIP period and on account deletion; changed by the user only while VIP. |
 | `coin_history_after_id` | bigint, nullable | Set at account deletion to the account's latest coin ledger entry, or 0 if it had none (not a real entry id): `/coins` lists only later entries, so a returning user sees a fresh history (D-055). NULL for accounts never deleted since this was added; those see their whole history. |
@@ -154,7 +154,7 @@ Activity alerts (D-059): one alert the next time someone uses RealChat.
 | `price` | integer | Positive; taken on Buy by an `activity_alert` ledger entry keyed `alert:<id>`. |
 | `status` | varchar(16) | `active`, `fired`, `refunded`, or `cancelled` (by the buyer, without a refund). |
 | `refund_reason` | varchar(16), nullable | `expired`, `blocked`, `opted_out`, or `unavailable`; set exactly when `refunded` (constraint). |
-| `created_at`, `settled_at` | timestamptz | `settled_at` is set exactly when it is no longer `active` (constraint). |
+| `created_at`, `settled_at` | timestamptz | `settled_at` is set exactly when it is no longer `active` (constraint). `created_at` comes from the database's clock, as do `users.last_active_at` and `users.deleted_at`, which it is compared with (D-075). |
 
 A partial unique index on `(buyer_user_id, target_user_id)` for active alerts allows one per pair; partial indexes on the person and on `created_at` serve the worker. Buying writes the alert and its charge in one savepoint, so neither exists without the other. Every change leaves `active` by a conditional update, so an alert fires, is refunded, or is cancelled once. The worker fires alerts whose person's `users.last_active_at` is after the purchase, within the period, unless a refund is due; then it refunds each due alert in its own transaction, locking the buyer's account row before the alert (the order account deletion uses) and crediting under a key, so a refund is made once. Account deletion removes the alerts the account bought; alerts about it stay until refunded.
 
@@ -446,7 +446,7 @@ Each Telegram Stars payment received for a coin pack or a VIP pass (D-061, D-062
 | `refund_reason` | varchar(32), nullable | `account_deleted` (the payment arrived after the account was deleted), `admin` (an admin refunded it with the CLI), or `telegram` (Telegram reported it refunded, D-065). Set exactly when the status is not `paid` (constraint). |
 | `refund_note` | text, nullable | Why an admin refunded it; set, and not blank, exactly when the reason is `admin` (constraint). |
 | `refund_shortfall` | integer, nullable | Coins a refund reported by Telegram couldn't take back because they were spent; positive, and only with the reason `telegram` (constraint). NULL when none were missing. |
-| `created_at`, `refunded_at` | timestamptz | `refunded_at` is set exactly when the status is `refunded` (constraint). |
+| `created_at`, `refunded_at` | timestamptz | `refunded_at` is set exactly when the status is `refunded` (constraint). `created_at` is the purchase moment by the database's clock, read once the account row is locked (D-075). A VIP pass starts from it when no VIP is running; an extension starts from the current `vip_until` instead (D-062). |
 | `vip_until` | timestamptz, nullable | For a VIP pass that was granted, the VIP end date it produced (D-062); kept as a record, including after account deletion. |
 | `refund_retry_at` | timestamptz, nullable | When the worker may next try a refund still owed; set exactly when the status is `refund_due` (constraint). Each claim moves it 5 minutes ahead. A partial index on it covers `refund_due` rows. |
 
